@@ -1,0 +1,13 @@
+plugins { id 'com.android.application' version '8.5.2' }
+android {
+    namespace 'home.tv'
+    compileSdk 34
+    defaultConfig {
+        applicationId 'home.tv'
+        minSdk 14
+        targetSdk 28
+        versionCode 1
+        versionName '1.0'
+    }
+    lint { checkReleaseBuilds false }
+}
