@@ -37,3 +37,20 @@ jobs:
             echo-player/dist/*.exe
             echo-player/dist/*.AppImage
           if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: echo-player-latest
+          name: Echo Player (последняя сборка)
+          prerelease: true
+          files: dist/*
