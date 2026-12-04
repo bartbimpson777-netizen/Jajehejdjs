@@ -1,0 +1,67 @@
+name: Echo Player iOS (IPA)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'echo-player-ios/**'
+      - '.github/workflows/echo-player-ios.yml'
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: echo-player-ios
+        run: xcodegen generate
+
+      - name: Build (unsigned)
+        working-directory: echo-player-ios
+        run: |
+          set -o pipefail
+          xcodebuild -project EchoPlayer.xcodeproj -scheme EchoPlayer \
+            -configuration Release -sdk iphoneos -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            build 2>&1 | tee build.log
+
+      - name: Show compile errors
+        if: failure()
+        working-directory: echo-player-ios
+        run: |
+          grep -E "error:" build.log | sort -u | head -40 | while IFS= read -r l; do echo "::error::${l}"; done
+
+      - name: Package IPA
+        working-directory: echo-player-ios
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/EchoPlayer.app Payload/
+          zip -qry EchoPlayer.ipa Payload
+          ls -la EchoPlayer.ipa
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EchoPlayer-ipa
+          path: echo-player-ios/EchoPlayer.ipa
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: EchoPlayer-ipa
+          path: dist
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: echo-player-ios-latest
+          name: Echo Player для iPhone (последняя сборка)
+          prerelease: true
+          files: dist/EchoPlayer.ipa
