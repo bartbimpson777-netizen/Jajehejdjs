@@ -39,7 +39,7 @@ jobs:
       - run: RIFT_WEBKIT=1 npm run e2e
   iphone:
     needs: game
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
