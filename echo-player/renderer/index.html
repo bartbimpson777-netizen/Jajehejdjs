@@ -40,7 +40,7 @@
   <nav class="tabs">
     <strong class="brand"><svg class="ic"><use href="#i-wave"/></svg>ECHO</strong>
     <button class="tab active" data-tab="media">Главная</button>
-    <button id="openPlayer" class="tab">Плеер</button>
+    <button id="friendsTab" class="tab">Друзья</button>
     <button id="connect" class="tab" data-tab="library">Библиотека</button>
   </nav>
   <div class="top-right">
@@ -55,6 +55,7 @@
 <main id="content">
   <!-- Плеер -->
   <section id="v-player" class="view">
+    <button id="collapse" aria-label="Свернуть плеер">⌄</button>
     <div class="now">
       <div class="cover glass"><img id="cover" alt=""><div id="coverPh"><svg class="ic"><use href="#i-music"/></svg></div></div>
       <div class="info">
@@ -86,7 +87,7 @@
     <div class="extras">
       <button class="pill" id="openQueue">Очередь</button>
       <button id="lyricsToggle" class="pill glass" title="Поиск по названию, альбому и исполнителю в LRCLIB">Текст</button>
-      <button class="pill" id="more" title="Ещё">•••</button>
+      <button class="pill" id="more" title="Настройки">Настройки</button>
     </div>
     <div id="lyrics" hidden></div>
   </section>
@@ -107,31 +108,36 @@
     <div id="grid" class="grid"></div>
   </section>
 
-  <!-- Моя волна -->
+  <!-- Орбита -->
   <section id="v-wave" class="view" hidden>
+    <h3 class="pickTitle">Для вас</h3>
+    <div id="picks"></div>
     <div id="waveHero">
-      <div class="aura"><i></i><i></i><i></i></div>
-      <h3>Моя волна</h3>
-      <div class="transport">
-        <button id="wavePrev" title="Назад"><svg class="ic"><use href="#i-prev"/></svg></button>
-        <button id="waveGo" title="Слушать волну"><svg class="ic"><use href="#i-play"/></svg></button>
-        <button id="waveNext" title="Далее"><svg class="ic"><use href="#i-next"/></svg></button>
+      <svg viewBox="0 0 640 320" aria-hidden="true" class="orbitArt">
+        <defs><linearGradient id="ink"><stop stop-color="var(--first)"/><stop offset=".53" stop-color="var(--sun)"/><stop offset="1" stop-color="var(--second)"/></linearGradient></defs>
+        <g id="orbit" stroke="url(#ink)" fill="none" stroke-width="1.7"></g>
+      </svg>
+      <div>
+        <select id="stations" aria-label="Настройки Орбиты"></select>
+        <h3>Орбита</h3>
+        <button id="waveGo" aria-label="Слушать Орбиту"><svg class="ic"><use href="#i-play"/></svg></button>
       </div>
-      <div class="wave-status"><button id="waveTrack">Войти в Яндекс Музыку</button><button id="waveLike" title="Нравится" hidden></button></div>
     </div>
-    <div id="recent"></div>
     <div id="shelf">
       <button data-section="favorites"><span>Избранное</span><i></i></button>
       <button data-section="playlists"><span>Плейлисты</span><i></i></button>
       <button data-section="local"><span>Мои файлы</span><i></i></button>
       <button id="people"><span>Люди в Echo</span><i></i></button>
     </div>
-    <div id="stations"></div>
+
   </section>
 
+  <section id="v-friends" class="view" hidden></section>
   <!-- Поиск -->
   <section id="v-search" class="view" hidden>
-    <input id="q" class="search-input glass" type="text" placeholder="Треки, исполнители, альбомы, плейлисты…" autocomplete="off" spellcheck="false">
+    <h3>Поиск</h3>
+    <div class="queryBar"><svg class="ic"><use href="#i-search"/></svg><input id="q" class="search-input glass" type="text" placeholder="Треки, исполнители, альбомы, плейлисты…" autocomplete="off" spellcheck="false">
+    <button id="smart" aria-pressed="true" title="Подбирать похожие песни с помощью нейросети">✦ Похожие</button></div>
     <div id="results"></div>
   </section>
 
@@ -200,6 +206,8 @@
 <audio id="audio" preload="auto"></audio>
 
 <script src="transfer.js"></script>
+<script src="ranker.js"></script>
+<script src="discovery.js"></script>
 <script src="app.js"></script>
 <script src="studio.js"></script>
 </body>

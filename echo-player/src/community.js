@@ -12,6 +12,11 @@ function stream(id) {
   check(match, 'Неподдерживаемый трек');
   return 'https://raw.githubusercontent.com/' + match[1] + '/echo-music/HEAD/tracks/' + match[2];
 }
+function publicSong(t) {
+  if (!/^\d{1,20}$/.test(t.id)) stream(t.id);
+  check(typeof t.id === 'string' && typeof t.title === 'string' && typeof t.artist === 'string');
+  return {id:t.id,title:t.title.slice(0,500),artist:t.artist.slice(0,500)};
+}
 function validate(input, login) {
   function field(s, max) {
     check(typeof s === 'string' && s.length <= max);
@@ -31,6 +36,8 @@ function validate(input, login) {
   const profile = {
     name:field(input.name,60), bio:field(input.bio,500), status:field(input.status,80),
     avatar:image(input.avatar), banner:image(input.banner), color:input.color,
+    ...(['line','dots','halo'].includes(input.frame) ? {frame:input.frame} : {}),
+    ...(['stars','orbit'].includes(input.effect) ? {effect:input.effect} : {}),
     artist:input.artist === true, songs:input.songs.map(t => song(t,true)),
     favorite:input.favorite ? song(input.favorite,false) : null,
   };
@@ -71,6 +78,45 @@ class Community {
     return {owner,profile};
   }
   logout() { this.#session = null; }
+  #writes = Promise.resolve();
+  async activity(login) {
+    check(this.#session, 'Войдите в GitHub');
+    const owner = account(login);
+    const file = await this.api('repos/'+owner+'/echo-music/contents/activity.json',this.#session.key,null,true);
+    if (!file) return {state:{until:0,reactions:[]}};
+    check(file.size < 80000 && file.sha, 'Неверный формат статуса');
+    const state = JSON.parse(Buffer.from(file.content,'base64').toString());
+    check(Array.isArray(state.reactions) && Number.isFinite(state.until));
+    if (state.track) state.track = publicSong(state.track);
+    state.reactions = state.reactions.slice(0,20).map(r => {
+      check(['❤️','🔥','👏','🎧'].includes(r.emoji) && Number.isFinite(r.sent));
+      return {to:account(r.to),track:publicSong(r.track),emoji:r.emoji,sent:r.sent};
+    });
+    return {state,sha:file.sha};
+  }
+  update(track,reaction = null) {
+    const session = this.#session;
+    const work = async () => {
+      check(session && session === this.#session,'Войдите в GitHub');
+      const {state,sha} = await this.activity(session.owner);
+      const now = Date.now()/1000;
+      if (reaction) {
+        const {to,emoji} = reaction;
+        check(['❤️','🔥','👏','🎧'].includes(emoji));
+        const song = publicSong(reaction.track);
+        state.reactions = state.reactions.filter(r => r.to !== to || r.track.id !== song.id).slice(0,19);
+        state.reactions.unshift({to:account(to),track:song,emoji,sent:now});
+      } else {
+        state.track = track ? publicSong(track) : null;
+        state.until = track ? now+180 : 0;
+      }
+      check(session === this.#session,'Вы вышли из аккаунта');
+      const content = Buffer.from(JSON.stringify(state)).toString('base64');
+      await this.api('repos/'+session.owner+'/echo-music/contents/activity.json',session.key,{message:'Update Echo activity',content,sha});
+    };
+    this.#writes = this.#writes.catch(() => {}).then(work);
+    return this.#writes;
+  }
   async publish(input,audio) {
     const session = this.#session;
     check(session && !this.#busy, 'Войдите в GitHub');

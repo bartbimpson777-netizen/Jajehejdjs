@@ -25,6 +25,7 @@ function mapTrack(t) {
     artist: (t.artists || []).map((a) => a.name).join(', '),
     artistId: t.artists && t.artists[0] ? String(t.artists[0].id) : null,
     album: album.title || '',
+    genre: album.genre, year: album.year,
     cover: coverUrl(t.coverUri || t.ogImage, 400),
     thumb: coverUrl(t.coverUri || t.ogImage, 100),
     duration: Math.round((t.durationMs || 0) / 1000),
@@ -139,6 +140,12 @@ class YandexMusic {
     });
   }
 
+  async similar(id) {
+    if (!/^[0-9]+$/.test(id)) return [];
+    const response = await this.req("/tracks/" + id + "/similar");
+    return (response.similarTracks || []).map(mapTrack).filter(Boolean);
+  }
+
   async waveStart(station = WAVE) {
     try {
       await this.req(`/rotor/station/${station}/feedback`, {
@@ -207,7 +214,7 @@ class YandexMusic {
 
 const ALLOWED = new Set([
   'status', 'tracksByIds', 'likedRefs', 'like', 'playlists', 'playlistRefs', 'search', 'artistTracks', 'albumTracks',
-  'stations', 'waveStart', 'waveTracks', 'waveFeedback', 'playAudio', 'streamUrl',
+  'similar', 'stations', 'waveStart', 'waveTracks', 'waveFeedback', 'playAudio', 'streamUrl',
 ]);
 
 module.exports = { YandexMusic, CLIENT_ID, ALLOWED };

@@ -98,6 +98,9 @@ function setupIpc() {
   ipcMain.handle('community:read', (_,login) => community.read(login));
   ipcMain.handle('community:publish', (_,profile,audio) => community.publish(profile,audio));
   ipcMain.handle('community:stream', (_,id) => stream(id));
+  ipcMain.handle('community:activity', async (_,login) => (await community.activity(login)).state);
+  ipcMain.handle('community:status', (_,song) => community.update(song));
+  ipcMain.handle('community:react', (_,to,track,emoji) => community.update(null,{to,track,emoji}));
   ipcMain.handle('spotify:login', (_,id) => spotify.login(id,url => shell.openExternal(url)));
   ipcMain.handle('spotify:logout', () => spotify.logout());
   ipcMain.handle('spotify:play', (_,uri) => spotify.play(uri));

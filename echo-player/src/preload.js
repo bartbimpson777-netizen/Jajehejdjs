@@ -11,6 +11,9 @@ contextBridge.exposeInMainWorld('api', {
     read: login => call('community:read',login),
     publish: (profile,audio) => call('community:publish',profile,audio),
     stream: id => call('community:stream',id),
+    activity: login => call('community:activity',login),
+    status: song => call('community:status',song),
+    react: (to,song,emoji) => call('community:react',to,song,emoji),
   },
   spotify: {
     login: id => call('spotify:login',id),

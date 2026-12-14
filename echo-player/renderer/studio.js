@@ -20,6 +20,8 @@
   function refresh() {
     if (!owner) save('echo.profile',profile);
     const avatar = $('#avatar');
+    avatar.className = 'avatar frame-' + (profile.frame || 'none');
+    avatar.style.setProperty('--tint',profile.color);
     avatar.title = 'Профиль · ' + profile.name;
     avatar.textContent = profile.avatar ? '' : profile.name.substring(0,1).toUpperCase();
     avatar.style.background = profile.avatar ? 'center / cover url('+jpg(profile.avatar)+')' : profile.color;
@@ -34,8 +36,8 @@
     const avatar = p.avatar ? 'center / cover url('+jpg(p.avatar)+')' : p.color;
     const song = (t,i) => '<button class="profileTrack" data-song="'+i+'">'+ic('play')+'<span>'+esc(t.title)+'<small>'+esc(t.artist)+'</small></span></button>';
     return `<div class="profile" style="--tint:${p.color}">
-      <div class="banner" style="background:${cover}"></div>
-      <div class="identity"><div style="background:${avatar}">${p.avatar ? '' : esc(p.name.substring(0,1).toUpperCase())}</div>${esc(p.status)}</div>
+      <div class="banner" style="background:${cover}"><div class="${p.effect === 'stars' ? 'stars' : p.effect === 'orbit' ? 'haloRings' : ''}"></div></div>
+      <div class="identity"><div class="frame-${esc(p.frame || 'none')}" style="background:${avatar}">${p.avatar ? '' : esc(p.name.substring(0,1).toUpperCase())}</div>${esc(p.status)}</div>
       <h3>${esc(p.name)}</h3><small>${login ? '@'+esc(login) : 'Локальный профиль'}</small>
       <div class="badges"><span>${p.artist ? 'Артист' : 'Слушатель'}</span>${p.songs.length ? '<span>Релиз</span>' : ''}${p.favorite ? '<span>Меломан</span>' : ''}</div>
       <p>${esc(p.bio)}</p>
@@ -65,7 +67,7 @@
   function home() {
     show('Профиль',card(profile,owner)+primary('edit','Изменить профиль')+
       action('account',profile.artist ? 'Аккаунт и студия' : 'Аккаунт GitHub')+
-      action('find','Люди в Echo')+action('customize','Оформление')+action('audioSettings','Настройки звука')+
+      action('find','Люди в Echo')+action('customize','Оформление')+action('audioSettings','Настройки')+
       (owner ? '<small>До выхода опубликуйте изменения через раздел аккаунта.</small>' : ''),false);
     bindSongs(profile);
     $('#edit').onclick = edit;
@@ -100,6 +102,8 @@
       <label>О себе<textarea name="bio" maxlength="500">${esc(profile.bio)}</textarea></label>
       <label>Тип аккаунта<select name="artist"><option value="0">Слушатель</option><option value="1" ${profile.artist ? 'selected' : ''}>Артист</option></select></label>
       <label>Цвет профиля<input name="color" type="color" value="${profile.color}"></label>
+      <label>Рамка<select name="frame"><option value="none">Без рамки</option><option value="line">Контур</option><option value="dots">Бусины</option><option value="halo">Сияние</option></select></label>
+      <label>Эффект баннера<select name="effect"><option value="none">Без эффекта</option><option value="stars">Звёзды</option><option value="orbit">Орбита</option></select></label>
       <label>Аватар<input name="avatar" type="file" accept="image/*"></label>
       <label>Баннер<input name="banner" type="file" accept="image/*"></label>
       <label>Убрать оба изображения<input type="checkbox" name="clear"></label>
@@ -107,11 +111,13 @@
         <option value="none">Без песни</option>${tracks.map((t,i) => '<option value="'+i+'">'+esc(t.title+' · '+t.artist)+'</option>').join('')}</select></label>
       ${primary('saveEditor','Сохранить')}
     </form>`);
+    $('[name=frame]').value = profile.frame || 'none';
+    $('[name=effect]').value = profile.effect || 'none';
     $('#editor').onsubmit = async e => {
       e.preventDefault();
       const f = new FormData(e.target);
       try {
-        const next = {...profile, name:f.get('name'),bio:f.get('bio'),status:f.get('status'),color:f.get('color'),artist:f.get('artist') === '1'};
+        const next = {...profile,frame:f.get('frame'),effect:f.get('effect'), name:f.get('name'),bio:f.get('bio'),status:f.get('status'),color:f.get('color'),artist:f.get('artist') === '1'};
         if (f.get('clear')) next.avatar = next.banner = '';
         for (const key of ['avatar','banner']) if (f.get(key).size) next[key] = await crop(f.get(key),key === 'avatar' ? 320 : 900);
         if (f.get('song')) next.favorite = f.get('song') === 'none' ? null : asSong(tracks[+f.get('song')]);
@@ -162,7 +168,7 @@
       ${profile.artist ? '<h4>Студия артиста</h4><form id="release"><input type="file" required accept=".mp3,.m4a"><input type="text" placeholder="Название трека" maxlength="200" required>'+primary('upload','Опубликовать трек и профиль')+'<small>MP3 или M4A · до 15 МБ</small></form>' : '<small>Чтобы загружать треки, выберите «Артист» в редакторе.</small>'}
       ${action('leave','Выйти')}`);
     $('#leave').onclick = async () => {
-      await api.community.logout(); owner = ''; profile = load('echo.profile',structuredClone(defaultProfile)); refresh(); home();
+      await stopSharing(); await api.community.logout(); socialError = ""; owner = ''; profile = load('echo.profile',structuredClone(defaultProfile)); refresh(); home();
     };
     $('#publish').onclick = () => publish();
     if ($('#release')) {
@@ -222,17 +228,132 @@
   };
   refresh();
 
+  let sharing = false, heartbeat, shareDelay, socialError = '', feedToken = 0;
+  let friendsTimer;
+  const contacts = () => load('echo.friends.'+owner,[]);
+  const reactions = ['❤️','🔥','👏','🎧'];
+  async function syncActivity() {
+    clearTimeout(heartbeat);
+    if (!owner || !sharing) return;
+    const t = cur();
+    const song = !audio.paused && t && ['ym','gh'].includes(t.source) ? asSong(t) : null;
+    try {
+      await api.community.status(song);
+      socialError = '';
+    } catch(e) { socialError = errMsg(e); }
+    const report = $('#socialError');
+    if (report) report.textContent = socialError;
+    if (sharing && song) heartbeat = setTimeout(syncActivity,110000);
+  }
+  async function stopSharing() {
+    clearTimeout(shareDelay); clearTimeout(heartbeat);
+    if (sharing) {
+      sharing = false;
+      try { await api.community.status(null); } catch { toast('Статус исчезнет в течение 3 минут'); }
+    }
+  }
+  for (const event of ['playing','pause','ended','emptied']) audio.addEventListener(event,() => {
+    clearTimeout(shareDelay);
+    if (sharing) shareDelay = setTimeout(syncActivity,audio.paused ? 900 : 3000);
+  });
+  function friends() {
+    clearInterval(friendsTimer);
+    const box = $('#v-friends');
+    box.innerHTML = '<h3>Друзья</h3>';
+    if (!owner) {
+      box.innerHTML += '<div class="friendIntro"><h4>Слушайте вместе</h4><p>Войдите через GitHub, чтобы видеть активность друзей и отправлять реакции.</p>'+primary('friendLogin','Войти в Echo')+'</div>';
+      $('#friendLogin').onclick = account;
+      return;
+    }
+    box.innerHTML += `<div class="socialHeader panel">
+      <form id="addFriend"><input required maxlength="39" placeholder="Логин GitHub"><button class="pill glass">Добавить</button></form>
+      <label><input type="checkbox" id="shareTrack" ${sharing ? 'checked' : ''}> Показывать, что я слушаю</label>
+      <small>Статус и реакции видны всем в истории GitHub. Для обмена реакциями добавьте друг друга. Обновление каждые 45 секунд.</small>
+      <small id="socialError">${esc(socialError)}</small></div><div id="friendsFeed"></div>`;
+    $('#shareTrack').onchange = async e => {
+      if (!e.target.checked) { await stopSharing(); return; }
+      if (!confirm('Публиковать исполнителя, название и ID песен Echo в публичном activity.json до выхода? Старые версии сохраняются в GitHub. Локальные файлы не передаются.')) {
+        e.target.checked = false; return;
+      }
+      sharing = true; syncActivity();
+    };
+    $('#addFriend').onsubmit = async e => {
+      e.preventDefault();
+      const input = $('#addFriend input'), login = input.value.trim().toLowerCase();
+      const current = owner;
+      try {
+        if (login === owner || contacts().includes(login)) throw Error('Введите другой логин');
+        if (contacts().length >= 24) throw Error('Лимит — 24 друга');
+        const person = await api.community.read(login);
+        if (!person.profile) throw Error('Профиль ещё не опубликован');
+        if (current !== owner || contacts().includes(login)) return;
+        save('echo.friends.'+owner,[login,...contacts()]);
+        input.value = ''; feed();
+      } catch(e) { toast(errMsg(e)); }
+    };
+    feed();
+    friendsTimer = setInterval(() => {
+      if (S.view !== 'friends') clearInterval(friendsTimer);
+      else feed();
+    },45000);
+  }
+  async function feed() {
+    const token = ++feedToken;
+    const box = $('#friendsFeed');
+    if (!box || !owner || S.view !== 'friends') return;
+    const list = contacts();
+    if (!list.length) { box.innerHTML = '<div class="empty">Добавьте первого друга в Echo</div>'; return; }
+    const rows = await Promise.all(list.map(login => api.community.activity(login).catch(() => null)));
+    if (token !== feedToken || !box.isConnected || S.view !== 'friends') return;
+    box.innerHTML = list.map((login,i) => {
+      const state = rows[i], left = state?.until-Date.now()/1000;
+      const track = left > 0 && left <= 210 ? state.track : null;
+      const r = state?.reactions.find(r => r.to === owner);
+      return `<article class="friendRow" data-person="${i}">
+        <div><b>@${esc(login)}</b>${track ? '<button data-listen>'+ic('play')+esc(track.title+' · '+track.artist)+'</button>' :
+          '<p>'+(state ? 'Нет активного статуса' : 'Не удалось обновить')+'</p>'}
+        ${r ? '<small>'+esc(r.emoji)+' на вашу песню «'+esc(r.track.title)+'»</small>' : ''}</div>
+        ${track ? reactions.map((emoji,index) => '<button data-emoji="'+index+'">'+emoji+'</button>').join('') : ''}
+        <button data-remove title="Убрать из друзей">${ic('x')}</button></article>`;
+    }).join('');
+    box.onclick = async e => {
+      const button = e.target.closest('button');
+      if (!button) return;
+      const i = +button.closest('article').dataset.person, login = list[i], track = rows[i]?.track;
+      if (button.hasAttribute('data-remove')) {
+        save('echo.friends.'+owner,list.filter(f => f !== login)); feed(); return;
+      }
+      if (!(rows[i]?.until > Date.now()/1000)) return feed();
+      try {
+        if (button.hasAttribute('data-listen')) {
+          setQueue([{...track,source:track.id.startsWith('gh:') ? 'gh' : 'ym',duration:0,album:'Echo'}]); return;
+        }
+        const emoji = reactions[button.dataset.emoji];
+        if (emoji && confirm('Опубликовать '+emoji+' на «'+track.title+'» для @'+login+' в вашем открытом репозитории?')) {
+          await api.community.react(login,track,emoji);
+          toast('Реакция отправлена');
+        }
+      } catch(e) { toast(errMsg(e)); }
+    };
+  }
+  window.addEventListener('echo-friends',friends);
+  dialog.addEventListener('close',() => { if (S.view === 'friends') friends(); });
+
   const palettes = [['#9849ba','#e53e56','#ff997b'],['#2654e7','#009581','#79ffe3'],['#7253ff','#210854','#deb5ff'],['#fd5f27','#841e6d','#ffdb60'],['#111111','#000000','#ffffff']];
   const theme = {first:palettes[0][0],second:palettes[0][1],accent:palettes[0][2],dim:38,blur:0,speed:8,radius:16,
+    centered:true,source:true,remaining:true,filled:true,panel:32,titleSize:39,glow:10,glowColor:'#ffd9ca',lyricSize:30,entrance:'rise',
     scale:100,art:true,motion:true,rounded:false, ...load('echo.look',{})};
   let wallURL = '', stillURL = '';
   const reduced = matchMedia('(prefers-reduced-motion:reduce)');
   function applyLook() {
     const root = document.documentElement.style;
     for (const [key,value] of Object.entries({sun:theme.accent,first:theme.first,second:theme.second,
+      panel:theme.panel/100,titleSize:theme.titleSize+'px',glow:theme.glow+'px',glowColor:theme.glowColor,lyricSize:theme.lyricSize+'px',
       dim:theme.dim/100,blur:theme.blur+'px',speed:theme.speed+'s',radius:theme.radius+'px',size:theme.scale/100})) {
       root.setProperty('--'+key,value);
     }
+    document.body.dataset.entrance = theme.entrance;
+    for (const option of ['centered','source','remaining','filled']) document.body.classList.toggle(option,theme[option]);
     const still = reduced.matches || !theme.motion;
     document.body.classList.toggle('still',still);
     document.body.classList.toggle('no-art',!theme.art);
@@ -276,6 +397,13 @@
       <div id="tuning">
         <label>Цвета обложки<input type="checkbox" name="dynbg" ${S.settings.dynbg ? 'checked' : ''}></label>
         ${setting('accent','Акцент','color')}${setting('first','Градиент · начало','color')}${setting('second','Градиент · конец','color')}
+        <h5>Управление</h5>
+        ${setting('centered','Название по центру')}${setting('source','Источник песни')}${setting('filled','Заливка кнопки паузы')}${setting('remaining','Оставшееся время')}
+        ${setting('panel','Затемнение панели','range','min="0" max="85"')}${setting('titleSize','Размер названия','range','min="24" max="54"')}
+        <h5>Слова песни</h5>
+        ${setting('glowColor','Подсветка','color')}${setting('glow','Свечение','range','max="22"')}${setting('lyricSize','Кегль','range','min="17" max="46"')}
+        <label>Появление слов<select name="entrance"><option value="rise">Подъём</option><option value="zoom">Увеличение</option><option value="fade">Плавно</option><option value="none">Без анимации</option></select></label>
+        <small>Без меток слов время рассчитывается по длине строки.</small>
         <h5>Фон плеера</h5><input id="gif" type="file" accept="image/gif,image/png,image/jpeg,image/webp">
         <button class="pill glass" id="resetWall">Убрать фон</button>
         ${setting('dim','Затемнение','range','min="15" max="90"')}${setting('blur','Размытие','range','max="32"')}
@@ -284,6 +412,7 @@
         ${setting('scale','Размер','range','min="55" max="100"')}${setting('rounded','Округлый шрифт')}
       </div>`);
     applyLook();
+    $('[name=entrance]').value = theme.entrance;
     $('#palette').onclick = e => {
       if (e.target.dataset.color == null) return;
       [theme.first,theme.second,theme.accent] = palettes[e.target.dataset.color];
