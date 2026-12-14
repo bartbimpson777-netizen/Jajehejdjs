@@ -64,7 +64,27 @@ final class Player: ObservableObject {
     @Published var stations: [Station] = []
 
     // интерфейс
-    @Published var tab = 0
+    @Published var tab = 1
+    @Published var server: Jellyfin?
+    @Published var mixes: [Mix] = [] {
+        didSet {
+            if let data = try? JSONEncoder().encode(mixes) { UserDefaults.standard.set(data, forKey: "mixes") }
+        }
+    }
+    @Published var sleepUntil: Date?
+    private var sleepTask: Task<Void,Never>?
+
+    func sleepAfter(_ minutes: Int) {
+        sleepTask?.cancel()
+        sleepUntil = nil
+        guard minutes > 0 else { return }
+        sleepUntil = Date().addingTimeInterval(Double(minutes * 60))
+        sleepTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: UInt64(minutes) * 60_000_000_000) } catch { return }
+            self?.pause()
+            self?.sleepUntil = nil
+        }
+    }
     @Published var showLogin = false
     @Published var toastText: String?
 
@@ -100,6 +120,7 @@ final class Player: ObservableObject {
 
     init() {
         let d = UserDefaults.standard
+        if let data = d.data(forKey: "mixes") { mixes = (try? JSONDecoder().decode([Mix].self, from: data)) ?? [] }
         scFallback = d.object(forKey: "scFallback") as? Bool ?? true
         quality = d.string(forKey: "quality") ?? "high"
         scClientID = d.string(forKey: "scClientID") ?? ""
@@ -152,6 +173,7 @@ final class Player: ObservableObject {
     }
 
     func toggleLike(_ t: Track) async {
+        guard !t.jelly else { return }
         guard user != nil else { showLogin = true; return }
         let on = !liked.contains(t.id)
         if on { liked.insert(t.id) } else { liked.remove(t.id) }
@@ -170,6 +192,7 @@ final class Player: ObservableObject {
 
     func setQueue(_ tracks: [Track], start: Int) {
         guard !tracks.isEmpty else { return }
+        finalize(ended: false)
         mode = .normal
         queue = tracks
         back = []
@@ -204,6 +227,10 @@ final class Player: ObservableObject {
     // MARK: - Воспроизведение
 
     private func resolve(_ t: Track) async throws -> (URL, Bool) {
+        if t.jelly {
+            guard let server else { throw APIError(message: "Войдите в Jellyfin") }
+            return (try server.stream(t), false)
+        }
         var ymErr: Error = APIError(message: "Трек недоступен в Яндекс Музыке")
         if t.available {
             do { return (try await api.streamURL(t.id, quality: quality), false) } catch { ymErr = error }
@@ -283,12 +310,15 @@ final class Player: ObservableObject {
         player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] s in
             Task { @MainActor in self?.statusChanged(s) }
         }.store(in: &bag)
-        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 1, preferredTimescale: 1), queue: .main) { [weak self] t in
+        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 4), queue: .main) { [weak self] t in
             Task { @MainActor in
                 guard let self = self else { return }
                 let s = t.seconds
-                if s.isFinite { self.position = s }
-                self.updateNowPlaying()
+                if s.isFinite {
+                    let changed = floor(s) != floor(self.position)
+                    self.position = s
+                    if changed { self.updateNowPlaying() }
+                }
             }
         }
     }
@@ -300,7 +330,7 @@ final class Player: ObservableObject {
         started = true
         errors = 0
         addHistory(t)
-        if mode == .wave && !viaSC && user != nil {
+        if !t.jelly && mode == .wave && !viaSC && user != nil {
             let st = waveStation, b = waveBatch
             Task { await api.waveFeedback(st, type: "trackStarted", trackId: t.id, seconds: 0, batch: b) }
         }
@@ -311,7 +341,7 @@ final class Player: ObservableObject {
     private func finalize(ended: Bool) {
         guard started, let t = current else { return }
         started = false
-        guard user != nil, !viaSC else { return }
+        guard !t.jelly, user != nil, !viaSC else { return }
         let sec = position
         let isWave = mode == .wave, st = waveStation, b = waveBatch
         Task {
@@ -397,7 +427,7 @@ final class Player: ObservableObject {
             finalize(ended: false)
             mode = .wave; waveStation = station; waveBatch = r.batch
             queue = r.tracks; back = []; shuffle = false
-            tab = 0
+            tab = 1
             play(index: 0)
         } catch {
             toast(error.localizedDescription)

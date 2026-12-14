@@ -51,9 +51,10 @@ struct RootView: View {
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [p.c1.opacity(0.55), p.c2.opacity(0.40), Color(white: 0.03)],
+            LinearGradient(colors: p.tab == 1 ? [.black, .black] : [p.c1, p.c2, Color(white: 0.03)],
                            startPoint: .topLeading, endPoint: .bottomTrailing)
-                .overlay(Color.black.opacity(0.35))
+                .overlay(Color.black.opacity(0.28))
+                .animation(.easeInOut(duration: 0.7), value: p.c1)
                 .ignoresSafeArea()
             TabView(selection: $p.tab) {
                 NowPlayingView().tabItem { Label("Плеер", systemImage: "play.circle.fill") }.tag(0)
@@ -132,25 +133,63 @@ struct LoginWebView: UIViewRepresentable {
 
 struct NowPlayingView: View {
     @EnvironmentObject var p: Player
+    @State private var lyrics = false
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var dragging = false
     @State private var dragValue = 0.0
 
     var body: some View {
         GeometryReader { geo in
-            let cover = max(160, min(geo.size.width - 72, geo.size.height * 0.40))
-            VStack(spacing: 14) {
-                Spacer(minLength: 4)
-                coverView(cover)
+            let cover = min(geo.size.width - 60, max(120, geo.size.height - 365), geo.size.height * 0.48)
+            VStack(spacing: 12) {
+                HStack {
+                    Button { p.tab = 2 } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }
+                    Spacer()
+                    Text("ECHO").font(.caption.bold()).tracking(4)
+                    Spacer()
+                    Menu {
+                        ForEach([15,30,45,60], id: \.self) { m in
+                            Button("Через \(m) мин") { p.sleepAfter(m) }
+                        }
+                        if p.sleepUntil != nil { Button("Отменить таймер") { p.sleepAfter(0) } }
+                    } label: {
+                        Image(systemName: p.sleepUntil == nil ? "moon" : "moon.fill").frame(width: 44, height: 44)
+                    }
+                }
+                if lyrics {
+                    Lyrics().frame(maxHeight: .infinity)
+                } else {
+                    Spacer(minLength: 0)
+                    coverView(cover)
+                        .id(p.current?.id)
+                        .scaleEffect(p.isPlaying ? 1 : 0.91)
+                        .animation(reduce ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: p.isPlaying)
+                        .gesture(DragGesture(minimumDistance: 50).onEnded { v in
+                            if v.translation.width < -50 { p.next() }
+                            if v.translation.width > 50 { p.prev() }
+                        })
+                    Spacer(minLength: 0)
+                }
                 titles
                 seekBar
                 controls
-                upNext
-                Spacer(minLength: 0)
+                HStack {
+                    Button { withAnimation(reduce ? nil : .easeInOut) { lyrics.toggle() } } label: {
+                        Label(lyrics ? "Обложка" : "Текст", systemImage: lyrics ? "photo" : "quote.bubble")
+                    }
+                    Spacer()
+                    if let end = p.sleepUntil { Text(end, style: .timer).monospacedDigit() }
+                    Spacer()
+                    Button { showQueue = true } label: { Label("Очередь", systemImage: "list.bullet") }
+                }.font(.subheadline).padding(14).glass(26)
             }
-            .padding(.horizontal, 24)
-            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 22).padding(.bottom, 10)
+            .sheet(isPresented: $showQueue) {
+                NavigationStack { QueueView() }.presentationDragIndicator(.visible)
+            }
         }
     }
+    @State private var showQueue = false
 
     @ViewBuilder private func coverView(_ size: CGFloat) -> some View {
         Group {
@@ -158,8 +197,8 @@ struct NowPlayingView: View {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color.white.opacity(0.08)
-                    Image(systemName: "music.note").font(.system(size: 54)).foregroundColor(.white.opacity(0.3))
+                    LinearGradient(colors: [.indigo, .pink, .orange], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Image(systemName: "waveform").font(.system(size: 74)).foregroundColor(.white.opacity(0.3))
                 }
             }
         }
@@ -172,7 +211,7 @@ struct NowPlayingView: View {
     private var badge: String {
         guard let t = p.current else { return "" }
         let base = p.mode == .wave ? "Моя волна" : "Яндекс Музыка"
-        _ = t
+        if t.jelly { return "Jellyfin" }
         return p.viaSC ? base + " · SoundCloud (замена)" : base
     }
 
@@ -180,13 +219,13 @@ struct NowPlayingView: View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
                 Text(badge).font(.caption2).textCase(.uppercase).foregroundColor(.white.opacity(0.45)).frame(height: 14)
-                Text(p.current?.artist.isEmpty == false ? p.current!.artist : (p.current?.title ?? "Echo Player"))
+                Text(p.current?.title ?? "Echo Player")
                     .font(.system(size: 26, weight: .semibold)).lineLimit(1)
-                Text(p.current == nil ? "Запустите Мою волну" : (p.current!.artist.isEmpty ? p.current!.album : p.current!.title))
+                Text(p.current == nil ? "Запустите Мою волну" : (p.current?.artist ?? ""))
                     .font(.system(size: 17)).foregroundColor(.white.opacity(0.55)).lineLimit(1)
             }
             Spacer()
-            if let t = p.current {
+            if let t = p.current, !t.jelly {
                 Button { Task { await p.toggleLike(t) } } label: {
                     Image(systemName: p.liked.contains(t.id) ? "heart.fill" : "heart")
                         .font(.system(size: 22))
@@ -216,15 +255,14 @@ struct NowPlayingView: View {
     }
 
     private var controls: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 0) {
             ctl("shuffle", on: p.shuffle && p.mode != .wave) { p.toggleShuffle() }
             ctl("backward.fill") { p.prev() }
             Button { p.togglePlay() } label: {
                 Image(systemName: p.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 28)).frame(width: 84, height: 62)
+                    .font(.system(size: 28)).frame(width: 62, height: 62).foregroundColor(.black).background(.white, in: Circle())
             }
-            .glass(20)
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).stroke(Color.white.opacity(0.7), lineWidth: 1.2))
+
             ctl("forward.fill") { p.next() }
             ctl(p.repeatMode == .one ? "repeat.1" : "repeat", on: p.repeatMode != .off) { p.cycleRepeat() }
         }
@@ -233,45 +271,9 @@ struct NowPlayingView: View {
 
     private func ctl(_ icon: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 18)).frame(width: 52, height: 48)
-                .foregroundColor(on ? .white : .white.opacity(0.7))
+            Image(systemName: icon).font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundColor(on ? .yellow : .white.opacity(0.8))
         }
-        .glass(14)
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(Color.white.opacity(on ? 0.6 : 0), lineWidth: 1))
-    }
-
-    private var upNext: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Очередь").font(.footnote).foregroundColor(.white.opacity(0.5))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
-                    let start = max(0, p.index)
-                    let end = min(p.queue.count, start + 8)
-                    if start < end {
-                        ForEach(Array(start..<end), id: \.self) { i in
-                            Button { p.play(index: i) } label: {
-                                HStack(spacing: 10) {
-                                    CoverView(url: p.queue[i].cover, size: 42)
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(p.queue[i].title).font(.footnote).lineLimit(1)
-                                        Text(p.queue[i].artist).font(.caption2).foregroundColor(.white.opacity(0.5)).lineLimit(1)
-                                    }
-                                    .frame(width: 100, alignment: .leading)
-                                }
-                                .padding(8)
-                                .glass(14)
-                                .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                    .stroke(Color.white.opacity(i == p.index ? 0.8 : 0), lineWidth: 1.5))
-                            }
-                            .foregroundColor(.white)
-                        }
-                    } else {
-                        Text("Пусто").font(.footnote).foregroundColor(.white.opacity(0.4)).padding(.vertical, 14)
-                    }
-                }
-            }
-        }
-        .padding(.top, 4)
     }
 }
 
@@ -369,9 +371,9 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button { p.enqueueNext(track) } label: { Label("Играть следующим", systemImage: "text.insert") }
-            Button { Task { await p.toggleLike(track) } } label: {
+            if !track.jelly { Button { Task { await p.toggleLike(track) } } label: {
                 Label(p.liked.contains(track.id) ? "Убрать из избранного" : "В избранное", systemImage: "heart")
-            }
+            } }
         }
     }
 }
@@ -465,22 +467,36 @@ struct LibraryView: View {
 
     var body: some View {
         NavigationStack {
-            if p.user == nil {
-                LoginPrompt(text: "Войдите в аккаунт Яндекса, чтобы увидеть избранное и плейлисты.")
-                    .navigationTitle("Библиотека")
-            } else {
-                List {
-                    NavigationLink { TrackListView(title: "Избранное") { .refs(try await p.api.likedRefs()) } }
-                        label: { Label("Избранное", systemImage: "heart.fill") }
-                    NavigationLink { PlaylistsView() } label: { Label("Плейлисты", systemImage: "square.grid.2x2") }
+            List {
+                Section("Моя музыка") {
+                    NavigationLink { ImportView() } label: { Label("Перенести плейлист", systemImage: "square.and.arrow.down") }
+                    NavigationLink { ServerView() } label: { Label("Jellyfin", systemImage: "server.rack") }
                     NavigationLink { TrackListView(title: "История") { .tracks(p.history) } }
                         label: { Label("История", systemImage: "clock") }
                     NavigationLink { QueueView() } label: { Label("Очередь", systemImage: "list.bullet") }
                 }
-                .scrollContentBackground(.hidden)
-                .navigationTitle("Библиотека")
-                .miniPlayerInset()
+                if !p.mixes.isEmpty {
+                    Section("Перенесённые") {
+                        ForEach(p.mixes) { mix in
+                            NavigationLink { TrackListView(title: mix.title) { .tracks(mix.tracks) } } label: {
+                                HStack { CoverView(url: mix.tracks.first?.cover, size: 44); Text(mix.title); Spacer(); Text(String(mix.tracks.count)).foregroundStyle(.secondary) }
+                            }
+                        }.onDelete { p.mixes.remove(atOffsets: $0) }
+                    }
+                }
+                Section("Яндекс Музыка") {
+                    if p.user == nil {
+                        Button("Войти через Яндекс") { p.showLogin = true }
+                    } else {
+                        NavigationLink { TrackListView(title: "Избранное") { .refs(try await p.api.likedRefs()) } }
+                            label: { Label("Избранное", systemImage: "heart.fill") }
+                        NavigationLink { PlaylistsView() } label: { Label("Плейлисты", systemImage: "square.grid.2x2") }
+                    }
+                }
             }
+            .scrollContentBackground(.hidden)
+            .navigationTitle("Библиотека")
+            .miniPlayerInset()
         }
     }
 }
@@ -527,26 +543,37 @@ struct WaveView: View {
                              "local": "Местное", "personal": "Для вас", "author": "Исполнители"]
 
     var body: some View {
-        NavigationStack {
-            if p.user == nil {
-                LoginPrompt(text: "Войдите в Яндекс, чтобы слушать Мою волну.").navigationTitle("Моя волна")
-            } else {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
-                        HStack(spacing: 16) {
-                            Image(systemName: "waveform").font(.system(size: 28))
-                                .frame(width: 64, height: 64)
-                                .background(Circle().fill(LinearGradient(colors: [p.c1, p.c2], startPoint: .topLeading, endPoint: .bottomTrailing)))
-                            VStack(alignment: .leading) {
-                                Text("Моя волна").font(.title3.bold())
-                                Text("Бесконечная музыка по вашим вкусам").font(.footnote).foregroundColor(.white.opacity(0.55))
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                HStack {
+                    Image(systemName: "waveform").font(.title2)
+                    Text("ECHO").font(.headline).tracking(4)
+                    Spacer()
+                    Button { p.tab = 4 } label: { Image(systemName: "person.crop.circle").font(.title) }
+                }
+                WaveStage()
+                if !p.history.isEmpty {
+                    Text("Недавно слушали").font(.title2.bold())
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 14) {
+                            ForEach(p.history.prefix(12)) { t in
+                                Button { p.setQueue([t], start: 0) } label: {
+                                    VStack {
+                                        CoverView(url: t.cover, size: 86, round: true)
+                                        Text(t.artist).font(.headline).lineLimit(1)
+                                        Text(t.title).font(.caption).lineLimit(1).foregroundStyle(.secondary)
+                                    }.padding(12).frame(width: 150)
+                                    .background(LinearGradient(colors: [p.c1.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 60))
+                                }
                             }
-                            Spacer()
-                            Button("Слушать") { Task { await p.startWave() } }
-                                .padding(.horizontal, 16).padding(.vertical, 10).glass(14)
                         }
-                        .padding(16).glass(22)
-
+                    }
+                }
+                if p.user == nil {
+                    Button { p.tab = 3 } label: {
+                        Label("Моя библиотека и импорт", systemImage: "music.note.list").frame(maxWidth: .infinity).padding().glass(24)
+                    }
+                }
                         let groups = Dictionary(grouping: p.stations.filter { $0.id != YandexAPI.waveID }, by: { $0.type })
                         ForEach(groups.keys.sorted(), id: \.self) { type in
                             Text(typeNames[type] ?? type).font(.headline).padding(.top, 4)
@@ -561,14 +588,8 @@ struct WaveView: View {
                                 }
                             }
                         }
-                    }
-                    .padding(16)
-                }
-                .navigationTitle("Моя волна")
-                .task { await p.loadStations() }
-                .miniPlayerInset()
-            }
-        }
+            }.padding(18)
+        }.task(id: p.user?.uid) { await p.loadStations() }
     }
 }
 
@@ -663,6 +684,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Аккаунт") {
+                    NavigationLink("Jellyfin") { ServerView() }
                     if let u = p.user {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(u.name)
