@@ -18,6 +18,8 @@ targets:
       path: Sources/Info.plist
       properties:
         CFBundleDisplayName: Echo Player
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
         UIBackgroundModes:
           - audio
         UILaunchScreen: {}
