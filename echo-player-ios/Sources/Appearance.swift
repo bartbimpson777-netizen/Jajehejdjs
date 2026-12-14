@@ -32,8 +32,17 @@ func localFile(_ result: Result<URL,Error>, maxBytes: Int = 15000000) throws -> 
 }
 
 @MainActor final class Look: ObservableObject {
+    @AppStorage("sourceLabel") var source = true
+    @AppStorage("centered") var centered = true
+    @AppStorage("remaining") var remaining = true
+    @AppStorage("filled") var filled = true
+    @AppStorage("panelOpacity") var panel = 0.32
+    @AppStorage("titleSize") var titleSize = 26.0
+    @AppStorage("glow") var glow = 9.0
+    @AppStorage("glowTint") var glowColor = "#FFD9CA"
+    @AppStorage("lyricSize") var lyricSize = 25.0
+    @AppStorage("entrance") var entrance = "rise"
     @AppStorage("homeWave") var wave = true
-    @AppStorage("homeRecent") var recent = true
     @AppStorage("homeCollections") var collections = true
     @AppStorage("highlight") var accent = "#FF997B"
     @AppStorage("fadeA") var first = "#9849BA"
@@ -139,9 +148,28 @@ struct AppearanceView: View {
                 if look.motion { slider("Период перелива",$look.speed,3...20) }
             }
             Section("Главная") {
-                Toggle("Моя волна",isOn:$look.wave).disabled(!look.collections)
-                Toggle("Недавно слушали",isOn:$look.recent)
+                Toggle("Орбита",isOn:$look.wave).disabled(!look.collections)
                 Toggle("Подборки и сервисы",isOn:$look.collections).disabled(!look.wave)
+            }
+            Section("Управление") {
+                Toggle("Название по центру",isOn:$look.centered)
+                Toggle("Источник песни",isOn:$look.source)
+                Toggle("Оставшееся время",isOn:$look.remaining)
+                Toggle("Заливка кнопки паузы",isOn:$look.filled)
+                slider("Размер названия",$look.titleSize,19...34)
+                slider("Затемнение панели",$look.panel,0...0.85)
+            }
+            Section("Слова песни") {
+                HexPicker(title:"Подсветка",hex:$look.glowColor)
+                slider("Свечение",$look.glow,0...22)
+                slider("Кегль",$look.lyricSize,17...38)
+                Picker("Появление слов",selection:$look.entrance) {
+                    Text("Подъём").tag("rise")
+                    Text("Увеличение").tag("zoom")
+                    Text("Плавно").tag("fade")
+                    Text("Без анимации").tag("none")
+                }
+                Text("Если в тексте нет меток слов, время рассчитывается по длине строки.").font(.caption)
             }
             Section("Плеер") {
                 Toggle("Показывать обложку",isOn:$look.artwork)

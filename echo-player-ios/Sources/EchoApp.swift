@@ -10,6 +10,7 @@ struct EchoApp: App {
     var body: some Scene {
         WindowGroup {
             RootView()
+                .modifier(PresenceTask())
                 .environmentObject(player)
                 .environmentObject(look).environmentObject(community).environmentObject(spotify)
                 .preferredColorScheme(.dark)

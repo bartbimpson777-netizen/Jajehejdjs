@@ -1,72 +1,75 @@
 import SwiftUI
 
-struct WaveStage: View {
-    @EnvironmentObject var p: Player
-    @Environment(\.accessibilityReduceMotion) private var reduce
-    @State private var moving = false
-    private var live: Bool { p.mode == .wave && p.current != nil }
+struct OrbitLines: View {
     @EnvironmentObject var look: Look
-    private var sun: Color { Color(hex:look.accent) }
-
+    @Environment(\.accessibilityReduceMotion) private var reduce
     var body: some View {
-        VStack(spacing: 20) {
-            Text("Моя волна").font(.system(size:54, weight:.heavy, design:look.rounded ? .rounded : .default)).tracking(-3)
-                .lineLimit(1).minimumScaleFactor(0.5)
-            HStack(spacing: 18) {
-                if live { skip("backward.end.fill") { p.prev() } }
-                Button {
-                    if live { p.togglePlay() } else { Task { await p.startWave() } }
-                } label: {
-                    Image(systemName: live && p.isPlaying ? "pause.fill" : "play.fill")
-                        .font(.system(size: 34)).foregroundColor(.black)
-                        .frame(width: 96, height: 96).background(sun, in: Circle())
-                }.accessibilityLabel(live && p.isPlaying ? "Пауза" : "Слушать волну")
-                if live { skip("forward.end.fill") { p.next() } }
-            }
-            if let t = p.current {
-                HStack {
-                    CoverView(url:t.cover,size:36,radius:9)
-                    Button { p.fullPlayer = true } label: {
-                        Text(t.title + " — " + t.artist).font(.headline).lineLimit(1).frame(maxWidth: .infinity)
+        TimelineView(.animation(minimumInterval:1.0/30,paused:reduce || !look.motion)) { tick in
+            let time = reduce || !look.motion ? 0.0 : tick.date.timeIntervalSinceReferenceDate / look.speed
+            Canvas { ctx,size in
+                let center = CGPoint(x:size.width*0.75,y:size.height*0.51)
+                let colors = [Color(hex:look.first),Color(hex:look.accent),Color(hex:look.second)]
+                for i in 0..<15 {
+                    var layer = ctx
+                    let n = Double(i)
+                    layer.translateBy(x:center.x,y:center.y)
+                    layer.rotate(by:.radians(n*0.105 + time*0.82))
+                    let x = min(size.width*0.4,126), y = x*(0.32 + 0.12*sin(n*0.35+time*2.4))
+                    let rect = CGRect(x:-x,y:-y,width:2*x,height:2*y)
+                    layer.stroke(Path(ellipseIn:rect),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:-x,y:0),endPoint:CGPoint(x:x,y:0)),lineWidth:1.35)
+                    if i % 5 == 0 {
+                        let angle = time*2.8+n
+                        let dot = CGRect(x:cos(angle)*x-3,y:sin(angle)*y-3,width:6,height:6)
+                        layer.fill(Path(ellipseIn:dot),with:.color(.white))
                     }
-                    if !t.independent {
-                        Button { Task { await p.toggleLike(t) } } label: {
-                            Image(systemName: p.liked.contains(t.id) ? "heart.fill" : "heart").padding(.horizontal, 10)
-                        }
-                    }
-                }.padding(16).background(alignment: .leading) {
-                    GeometryReader { g in
-                        Color.white.opacity(0.12).frame(width: g.size.width * min(1, p.position / max(p.duration, 1)))
-                    }
-                }.background(.white.opacity(0.09)).clipShape(Capsule())
-            } else {
-                Button(p.user == nil ? "Войти в Яндекс Музыку" : "Открыть библиотеку") {
-                    if p.user == nil { p.showLogin = true } else { p.tab = 3 }
-                }.font(.subheadline.bold()).padding().surface(28)
+                }
             }
-        }
-        .frame(maxWidth: .infinity).padding(.top, 64).padding(.bottom, 34)
-        .background {
-            ZStack {
-                Ellipse().fill(Color(hex:look.first)).frame(width: 325, height: 146).rotationEffect(.degrees(moving ? 48 : -32))
-                Ellipse().fill(Color(hex:look.second)).frame(width: 265, height: 170).rotationEffect(.degrees(moving ? -37 : 42))
-                Ellipse().fill(sun).frame(width: 192, height: 124).rotationEffect(.degrees(moving ? 15 : -59)).offset(y: -30)
-            }
-            .blur(radius: 33).opacity(0.91)
-            .scaleEffect(moving ? 1.1 : 0.91)
-            .onAppear {
-                if !reduce && look.motion { withAnimation(.easeInOut(duration:look.speed/2).repeatForever(autoreverses: true)) { moving = true } }
-            }
-        }
-    }
-
-    private func skip(_ icon: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.title3).frame(width: 54, height: 54)
-        }.disabled(!live)
+        }.allowsHitTesting(false)
     }
 }
 
+struct WaveStage: View {
+    @EnvironmentObject var p: Player
+    @EnvironmentObject var look: Look
+    @AppStorage("orbit.station") private var selection = "user:onyourwave"
+    private var station: Station? { p.stations.first { $0.id == selection } }
+    private var selectedID: String { station?.id ?? YandexAPI.waveID }
+    private var live: Bool { p.mode == .wave && p.current != nil && p.playingStation == selectedID }
+    private let labels = ["activity":"Занятие","mood":"Настроение","genre":"Жанр","epoch":"Эпоха","local":"Местное","personal":"Для вас","author":"Исполнители"]
+    var body: some View {
+        VStack(alignment:.leading,spacing:16) {
+            Menu {
+                Button("Для меня") { selection = YandexAPI.waveID }
+                if p.user == nil { Button("Войти через Яндекс") { p.showLogin = true } }
+                let groups = Dictionary(grouping:p.stations.filter { $0.id != YandexAPI.waveID },by:{ $0.type })
+                ForEach(groups.keys.sorted(),id:\.self) { key in
+                    Menu(labels[key] ?? key) {
+                        ForEach(groups[key] ?? []) { item in
+                            Button(item.name) { selection = item.id }
+                        }
+                    }
+                }
+            } label: {
+                HStack(spacing:6) {
+                    Image(systemName:"slider.horizontal.3")
+                    Text(selection == YandexAPI.waveID ? "Для меня" : (station?.name ?? "Для меня")).lineLimit(1)
+                    Image(systemName:"chevron.down").font(.caption)
+                }.font(.subheadline).padding(.vertical,6)
+            }.accessibilityLabel("Настройки Орбиты")
+            Text("Орбита").font(.system(size:39,weight:.heavy,design:look.rounded ? .rounded : .default)).tracking(-1.7)
+            Button {
+                if live { p.togglePlay() } else { Task { await p.startWave(selectedID) } }
+            } label: {
+                Image(systemName:live && p.isPlaying ? "pause.fill" : "play.fill")
+                    .font(.title3).foregroundColor(.black).frame(width:56,height:56).background(.white,in:Circle())
+            }.accessibilityLabel(live && p.isPlaying ? "Пауза" : "Запустить Орбиту")
+        }
+        .padding(22).frame(maxWidth:.infinity,alignment:.leading)
+        .background(OrbitLines().mask(LinearGradient(colors:[.clear,.clear,.black,.black],startPoint:.leading,endPoint:.trailing)))
+        .background(Color(hex:look.first).opacity(0.13)).background(Color(white:0.055))
+        .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
+    }
+}
 struct LyricLine {
     let time: Double
     let words: String
@@ -90,6 +93,7 @@ struct Lyrics: View {
     @EnvironmentObject var look: Look
     @State private var lines = [LyricLine]()
     @State private var message = ""
+    @State private var syllables = [[TimedWord]]()
     private var active: Int { lines.lastIndex { $0.time <= p.position } ?? -1 }
 
     var body: some View {
@@ -99,9 +103,8 @@ struct Lyrics: View {
                 VStack(alignment: .leading, spacing: 18) {
                     ForEach(lines.indices, id: \.self) { i in
                         Button { p.seek(to: lines[i].time) } label: {
-                            Text(lines[i].words).font(.title2.bold()).multilineTextAlignment(.leading)
-                                .foregroundColor(.white.opacity(active == i ? 1 : 0.38))
-                                .scaleEffect(active == i ? 1 : 0.94, anchor: .leading)
+                            KaraokeLine(words:syllables[i],time:active == i ? p.position : nil,playing:p.isPlaying)
+                                .multilineTextAlignment(.leading)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }.id(i)
                     }
@@ -123,7 +126,12 @@ struct Lyrics: View {
                 let (data, _) = try await URLSession.shared.data(from: url.url!)
                 let json = Json.dict(try JSONSerialization.jsonObject(with: data))
                 try Task.checkCancellation()
-                lines = LyricLine.parse(Json.str(json["syncedLyrics"]) ?? "")
+                let parsed = LyricLine.parse(Json.str(json["syncedLyrics"]) ?? "")
+                syllables = parsed.enumerated().map { i,line in
+                    let end = i+1 < parsed.count ? parsed[i+1].time : (p.duration > line.time ? p.duration : line.time+5)
+                    return TimedWord.split(line.words,start:line.time,end:end)
+                }
+                lines = parsed
                 message = Json.str(json["plainLyrics"]) ?? "Для этого трека нет текста"
             } catch { if !Task.isCancelled { message = "Не удалось загрузить текст" } }
         }

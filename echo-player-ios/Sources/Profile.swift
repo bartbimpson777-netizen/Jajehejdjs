@@ -19,7 +19,7 @@ struct Avatar: View {
                     Text(String(profile.name.prefix(1)).uppercased()).font(.system(size:size*0.47,weight:.bold)).foregroundColor(.black)
                 }
             }
-        }.frame(width:size,height:size).clipShape(Circle())
+        }.frame(width:size,height:size).clipShape(Circle()).overlay(Flair(profile:profile,isFrame:true).padding(-2))
     }
 }
 
@@ -37,6 +37,7 @@ struct ProfileCard: View {
                         Image(uiImage:image).resizable().scaledToFill().frame(width:g.size.width,height:g.size.height).clipped()
                     }
                 }
+                Flair(profile:profile,isFrame:false)
             }.frame(height:138).clipShape(RoundedRectangle(cornerRadius:20))
             HStack(alignment:.bottom) {
                 Avatar(profile:profile,size:84).padding(4).background(.black,in:Circle()).padding(.leading,12)
@@ -135,6 +136,17 @@ struct ProfileEditor: View {
             }
             Section("Стиль") {
                 HexPicker(title:"Цвет профиля",hex:$c.profile.color)
+                Picker("Рамка",selection:Binding(get:{c.profile.frame ?? "none"},set:{c.profile.frame = $0})) {
+                    Text("Без рамки").tag("none")
+                    Text("Контур").tag("line")
+                    Text("Бусины").tag("dots")
+                    Text("Сияние").tag("halo")
+                }
+                Picker("Эффект баннера",selection:Binding(get:{c.profile.effect ?? "none"},set:{c.profile.effect = $0})) {
+                    Text("Без эффекта").tag("none")
+                    Text("Звёзды").tag("stars")
+                    Text("Орбита").tag("orbit")
+                }
                 Button("Аватар") { banner = false; picker = true }
                 Button("Баннер") { banner = true; picker = true }
                 if !c.profile.avatar.isEmpty { Button("Убрать аватар") { c.profile.avatar = "" } }
@@ -243,7 +255,7 @@ struct ProfileView: View {
                         NavigationLink { ProfileSearch() } label: { row("Люди в Echo","person.2") }
                         NavigationLink { AppearanceView() } label: { row("Оформление","paintpalette") }
                         NavigationLink { ServicesView() } label: { row("Музыкальные сервисы","headphones") }
-                        NavigationLink { SettingsView() } label: { row("Настройки звука","slider.horizontal.3") }
+                        NavigationLink { SettingsView() } label: { row("Настройки","slider.horizontal.3") }
                     }.surface(18)
                     Text(c.repo == nil ? "Локальный профиль · вход через GitHub для публикации" : "Опубликуйте изменения в разделе аккаунта до выхода.").font(.footnote).foregroundStyle(.secondary)
                 }.padding()

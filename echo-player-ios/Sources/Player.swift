@@ -111,6 +111,7 @@ final class Player: ObservableObject {
     private var errors = 0
     private var back: [Int] = []
     private var waveStation = YandexAPI.waveID
+    var playingStation: String { waveStation }
     private var waveBatch: String?
     private var waveBusy = false
     private var toastTask: Task<Void, Never>?
@@ -311,7 +312,7 @@ final class Player: ObservableObject {
         player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] s in
             Task { @MainActor in self?.statusChanged(s) }
         }.store(in: &bag)
-        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.25, preferredTimescale: 4), queue: .main) { [weak self] t in
+        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 10), queue: .main) { [weak self] t in
             Task { @MainActor in
                 guard let self = self else { return }
                 let s = t.seconds
@@ -405,7 +406,7 @@ final class Player: ObservableObject {
     }
 
     func toggleShuffle() {
-        if mode == .wave { toast("В «Моей волне» перемешивание не нужно"); return }
+        if mode == .wave { toast("В «Орбите» перемешивание не нужно"); return }
         shuffle.toggle()
     }
 
@@ -417,14 +418,14 @@ final class Player: ObservableObject {
         }
     }
 
-    // MARK: - Моя волна
+    // MARK: - Орбита
 
     func startWave(_ station: String = YandexAPI.waveID) async {
         guard user != nil else { showLogin = true; return }
-        toast("Запускаю волну…")
+        toast("Запускаю Орбиту…")
         do {
             let r = try await api.waveStart(station)
-            guard !r.tracks.isEmpty else { toast("Волна пока пуста"); return }
+            guard !r.tracks.isEmpty else { toast("Орбита пока пуста"); return }
             finalize(ended: false)
             mode = .wave; waveStation = station; waveBatch = r.batch
             queue = r.tracks; back = []; shuffle = false

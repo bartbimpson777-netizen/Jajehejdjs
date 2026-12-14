@@ -10,6 +10,8 @@ struct Track: Identifiable, Hashable, Codable {
     var cover: String?
     var duration: Double
     var available: Bool
+    var genre: String?
+    var year: Int?
 }
 
 struct Card: Identifiable, Hashable {

@@ -28,6 +28,8 @@ struct EchoProfile: Codable {
     var color = "#B897FF"
     var avatar = ""
     var banner = ""
+    var frame: String?
+    var effect: String?
     var artist = false
     var favorite: EchoSong?
     var songs = [EchoSong]()
@@ -49,7 +51,7 @@ struct EchoRepository {
         self.owner = owner.lowercased()
         self.key = key
     }
-    private func api(_ path: String, body: [String:String]? = nil, optional: Bool = false) async throws -> [String:Any] {
+    func api(_ path: String, body: [String:String]? = nil, optional: Bool = false) async throws -> [String:Any] {
         var req = URLRequest(url: URL(string:"https://api.github.com/" + path)!, cachePolicy:.reloadIgnoringLocalCacheData)
         if !key.isEmpty { req.setValue("Bearer " + key, forHTTPHeaderField:"Authorization") }
         if let body {
@@ -93,6 +95,8 @@ struct EchoRepository {
 @MainActor final class Community: ObservableObject {
     @Published var repo: EchoRepository?
     @Published var busy = false
+    @Published var sharing = false
+    @Published var socialError = ""
     @Published var notice = ""
     @Published var profile = EchoProfile() {
         didSet {
@@ -106,6 +110,8 @@ struct EchoRepository {
         profile = (try? JSONDecoder().decode(EchoProfile.self, from:data)) ?? EchoProfile()
     }
     func logout() {
+        if sharing, let repo { Task { try? await repo.updateActivity() } }
+        sharing = false; socialError = ""
         repo = nil
         revision = nil
         restore()

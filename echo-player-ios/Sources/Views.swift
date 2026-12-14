@@ -50,6 +50,7 @@ struct RootView: View {
                 NavigationStack { WaveView().toolbar(.hidden,for:.navigationBar) }.tabItem { Label("Главная", systemImage: "house.fill") }.tag(1)
                 SearchView().tabItem { Label("Поиск", systemImage: "magnifyingglass") }.tag(2)
                 LibraryView().tabItem { Label("Музыка", systemImage: "music.note.list") }.tag(3)
+                FriendsView().tabItem { Label("Друзья",systemImage:"person.2.fill") }.tag(5)
                 ProfileView().tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
             }
             .tint(Color(hex:look.accent))
@@ -136,15 +137,15 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cover = min(geo.size.width - 52, max(95, geo.size.height - 360), geo.size.height * 0.51) * look.scale
+            let cover = min(geo.size.width - 66, max(95, geo.size.height - 405), geo.size.height * 0.51) * look.scale
             VStack(spacing: 12) {
                 HStack {
                     Button { p.fullPlayer = false } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
                     Spacer()
-                    Text(badge).font(.subheadline.weight(.medium))
+                    Text(look.source ? badge : "ECHO").font(.caption.bold()).tracking(1.6).textCase(.uppercase)
                     Spacer()
                     Menu {
-                        Button("Оформление") { customize = true }
+                        Button("Настройки") { customize = true }
                         if let t = p.current {
                             Button("Закрепить в профиле") { community.profile.favorite = EchoSong(id:t.id,title:t.title,artist:t.artist) }
                         }
@@ -176,8 +177,12 @@ struct NowPlayingView: View {
                     Spacer(minLength: 0)
                     titles
                 }
-                seekBar
-                controls
+                VStack(spacing:8) {
+                    seekBar
+                    controls
+                }
+                .padding(.horizontal,16).padding(.vertical,10)
+                .background(Color.black.opacity(look.panel),in:RoundedRectangle(cornerRadius:28,style:.continuous))
                 HStack {
                     Button { withAnimation(reduce || !look.motion ? nil : .easeInOut) { lyrics.toggle() } } label: {
                         Label(lyrics ? "Обложка" : "Текст", systemImage: lyrics ? "photo" : "quote.bubble")
@@ -215,17 +220,18 @@ struct NowPlayingView: View {
 
     private var badge: String {
         guard let t = p.current else { return "" }
-        let base = p.mode == .wave ? "Моя волна" : "Яндекс Музыка"
+        let base = p.mode == .wave ? "Орбита" : "Яндекс Музыка"
         if t.independent { return "Echo · Релиз" }
         return p.viaSC ? base + " · SoundCloud (замена)" : base
     }
 
     private var titles: some View {
-        HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
+        HStack(alignment:.center) {
+            if look.centered { Spacer(minLength:40) }
+            VStack(alignment:look.centered ? .center : .leading,spacing:5) {
                 Text(p.current?.title ?? "Echo Player")
-                    .font(.system(size: 26, weight: .bold, design: look.rounded ? .rounded : .default)).lineLimit(1)
-                Text(p.current == nil ? "Запустите Мою волну" : (p.current?.artist ?? ""))
+                    .font(.system(size: look.titleSize, weight: .bold, design: look.rounded ? .rounded : .default)).lineLimit(1)
+                Text(p.current == nil ? "Запустите Орбиту" : (p.current?.artist ?? ""))
                     .font(.system(size: 17)).foregroundColor(.white.opacity(0.55)).lineLimit(1)
             }
             Spacer()
@@ -237,7 +243,7 @@ struct NowPlayingView: View {
                     Image(systemName: p.liked.contains(t.id) ? "heart.fill" : "heart")
                         .font(.system(size: 22))
                         .foregroundColor(p.liked.contains(t.id) ? Color(hex:look.accent) : .white)
-                        .padding(.top, 18)
+                        .frame(width:40,height:40)
                 }
             }
         }
@@ -251,11 +257,11 @@ struct NowPlayingView: View {
                 dragging = editing
                 if !editing { p.seek(to: dragValue) }
             }
-            .tint(.white)
+            .tint(Color(hex:look.accent))
             HStack {
                 Text(fmtTime(dragging ? dragValue : p.position))
                 Spacer()
-                Text(fmtTime(p.duration))
+                Text(look.remaining ? "−"+fmtTime(p.duration-p.position) : fmtTime(p.duration))
             }
             .font(.caption).foregroundColor(.white.opacity(0.55)).monospacedDigit()
         }
@@ -263,20 +269,22 @@ struct NowPlayingView: View {
 
     private var controls: some View {
         HStack(spacing: 0) {
-            ctl("backward.fill") { p.prev() }
+            ctl("backward.end.fill") { p.prev() }
             Button { p.togglePlay() } label: {
                 Image(systemName: p.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 38)).frame(width: 70, height: 64)
+                    .font(.system(size:25)).frame(width:62,height:62)
+                    .foregroundColor(look.filled ? .black : .white)
+                    .background(look.filled ? Color(hex:look.accent) : .clear,in:Circle())
             }
 
-            ctl("forward.fill") { p.next() }
+            ctl("forward.end.fill") { p.next() }
         }
         .foregroundColor(.white)
     }
 
     private func ctl(_ icon: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 27)).frame(maxWidth: .infinity, minHeight: 48)
+            Image(systemName: icon).font(.system(size: 22)).frame(maxWidth: .infinity, minHeight: 48)
                 .foregroundColor(on ? .yellow : .white.opacity(0.8))
         }
     }
@@ -286,24 +294,31 @@ struct NowPlayingView: View {
 
 struct MiniPlayer: View {
     @EnvironmentObject var p: Player
-
+    @EnvironmentObject var look: Look
     var body: some View {
         if let t = p.current {
-            HStack(spacing: 12) {
-                CoverView(url: t.cover, size: 40)
-                VStack(alignment: .leading, spacing: 1) {
-                    Text(t.title).font(.subheadline).lineLimit(1)
-                    Text(t.artist).font(.caption).foregroundColor(.white.opacity(0.55)).lineLimit(1)
+            HStack(spacing:8) {
+                Button { p.fullPlayer = true } label: {
+                    HStack(spacing:12) {
+                        CoverView(url:t.cover,size:42,radius:10)
+                        VStack(alignment:.leading,spacing:3) {
+                            Text(t.title).font(.subheadline.bold())
+                            Text(t.artist).font(.caption).foregroundColor(.white.opacity(0.7))
+                        }.lineLimit(1)
+                        Spacer()
+                    }.contentShape(Rectangle())
                 }
-                Spacer()
-                Button { p.togglePlay() } label: { Image(systemName: p.isPlaying ? "pause.fill" : "play.fill").font(.title3) }
-                Button { p.next() } label: { Image(systemName: "forward.fill").font(.title3) }
+                Button { p.togglePlay() } label: { Image(systemName:p.isPlaying ? "pause.fill" : "play.fill").frame(width:40,height:44) }
+                Button { p.next() } label: { Image(systemName:"forward.fill").frame(width:40,height:44) }
+            }.font(.title3).buttonStyle(.plain).foregroundColor(.white).padding(10)
+            .background(Color(white:0.115))
+            .overlay(alignment:.bottomLeading) {
+                GeometryReader { g in
+                    Color(hex:look.accent).frame(width:g.size.width*min(1,max(0,p.position/max(1,p.duration))))
+                }.frame(height:3)
             }
-            .padding(10)
-            .background(LinearGradient(colors:[p.c1,p.c2],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:16))
-            .padding(.horizontal, 12).padding(.bottom, 6)
-            .foregroundColor(.white)
-            .onTapGesture { p.fullPlayer = true }
+            .clipShape(RoundedRectangle(cornerRadius:16,style:.continuous))
+            .padding(.horizontal,12).padding(.vertical,6).background(Color.black)
         }
     }
 }
@@ -546,15 +561,12 @@ struct PlaylistsView: View {
     }
 }
 
-// MARK: - Моя волна
+// MARK: - Орбита
 
 struct WaveView: View {
     @EnvironmentObject var c: Community
     @EnvironmentObject var look: Look
     @EnvironmentObject var p: Player
-    private let typeNames = ["activity": "Занятие", "mood": "Настроение", "genre": "Жанр", "epoch": "Эпоха",
-                             "local": "Местное", "personal": "Для вас", "author": "Исполнители"]
-
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -564,6 +576,7 @@ struct WaveView: View {
                     Spacer()
                     Button { p.tab = 4 } label: { Avatar(profile:c.profile,size:36) }
                 }
+                Recommendations()
                 if look.wave { WaveStage().buttonStyle(.plain) }
                 if !p.mixes.isEmpty {
                     Text("Ваши подборки").font(.title2.bold())
@@ -580,40 +593,10 @@ struct WaveView: View {
                         }
                     }
                 }
-                if look.recent && !p.history.isEmpty {
-                    Text("Недавно слушали").font(.title2.bold())
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 14) {
-                            ForEach(p.history.prefix(12)) { t in
-                                Button { p.setQueue([t], start: 0) } label: {
-                                    VStack(alignment:.leading) {
-                                        CoverView(url:t.cover,size:135,radius:14)
-                                        Text(t.artist).font(.headline).lineLimit(1)
-                                        Text(t.title).font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                                    }.frame(width:135)
-                                }
-                            }
-                        }
-                    }
-                }
                 if look.collections { HomeCollections() }
-                let groups = Dictionary(grouping: p.stations.filter { $0.id != YandexAPI.waveID }, by: { $0.type })
-                ForEach(groups.keys.sorted(), id: \.self) { type in
-                    Text(typeNames[type] ?? type).font(.headline).padding(.top, 4)
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], alignment: .leading, spacing: 8) {
-                        ForEach(groups[type] ?? []) { s in
-                            Button { Task { await p.startWave(s.id) } } label: {
-                                Text(s.name).font(.subheadline).lineLimit(1)
-                                    .padding(.horizontal, 12).padding(.vertical, 9)
-                                    .frame(maxWidth: .infinity).surface(18)
-                            }
-                            .foregroundColor(.white)
-                        }
-                    }
-                }
             }.padding(18).buttonStyle(.plain)
         }
-        .safeAreaInset(edge:.bottom) { if !look.wave { MiniPlayer() } }
+        .miniPlayerInset()
         .task(id: p.user?.uid) { await p.loadStations() }
     }
 }
@@ -622,53 +605,118 @@ struct WaveView: View {
 
 struct SearchView: View {
     @EnvironmentObject var p: Player
+    @EnvironmentObject var look: Look
+    @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var text = ""
     @State private var result = SearchResult()
+    @State private var suggestions = [Track]()
+    @State private var recent = UserDefaults.standard.stringArray(forKey:"echo.queries") ?? []
     @State private var busy = false
-    @State private var task: Task<Void, Never>?
+    @State private var failed = false
+    @AppStorage("echo.smart") private var smart = true
+    private var query: String { text.trimmingCharacters(in:.whitespacesAndNewlines) }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if p.user == nil {
-                    LoginPrompt(text: "Войдите в Яндекс, чтобы искать по каталогу Яндекс Музыки.")
-                } else {
-                    List {
-                        if busy { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
-                        ForEach(result.cards) { c in
-                            NavigationLink {
-                                destination(c)
-                            } label: {
-                                HStack(spacing: 12) {
-                                    CoverView(url: c.cover, size: 46, round: c.kind == .artist)
-                                    VStack(alignment: .leading) {
-                                        Text(c.title).lineLimit(1)
-                                        Text(c.sub).font(.footnote).foregroundColor(.white.opacity(0.5)).lineLimit(1)
-                                    }
-                                }
-                            }
-                            .listRowBackground(Color.clear)
-                        }
-                        ForEach(Array(result.tracks.enumerated()), id: \.offset) { _, t in
-                            TrackRow(track: t)
-                                .listRowBackground(Color.clear)
-                                .onTapGesture {
-                                    let ok = result.tracks.filter { p.canPlay($0) }
-                                    p.setQueue(ok, start: ok.firstIndex(where: { $0.id == t.id }) ?? 0)
-                                }
-                        }
+            VStack(spacing:12) {
+                HStack {
+                    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+                    TextField("Трек, артист или альбом",text:$text)
+                        .submitLabel(.search).onSubmit { remember() }
+                    if !text.isEmpty {
+                        Button { text = "" } label: { Image(systemName:"xmark.circle.fill") }
                     }
-                    .listStyle(.plain)
-                    .scrollContentBackground(.hidden)
-                    .searchable(text: $text, prompt: "Треки, исполнители, альбомы")
-                    .onChange(of: text) { q in schedule(q) }
-                }
-            }
-            .navigationTitle("Поиск")
-            .miniPlayerInset()
+                    Button { smart.toggle() } label: {
+                        Image(systemName:"sparkles").foregroundColor(smart ? Color(hex:look.accent) : .secondary)
+                    }.accessibilityLabel(smart ? "Отключить похожие песни" : "Включить похожие песни")
+                }.padding(15).surface(18).padding(.horizontal)
+                if query.isEmpty { recents }
+                else if p.user == nil { LoginPrompt(text:"Войдите для поиска по Яндекс Музыке") }
+                else if busy { ProgressView().frame(maxHeight:.infinity) }
+                else { results }
+            }.navigationTitle("Поиск").miniPlayerInset()
+                .task(id:query+"|"+String(smart)+"|"+(p.user?.uid ?? "")) { await search() }
+                .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.25),value:suggestions)
         }
     }
 
+    @ViewBuilder private var recents: some View {
+        if recent.isEmpty {
+            VStack(spacing:15) {
+                Image(systemName:"music.note").font(.system(size:46)).foregroundColor(Color(hex:look.accent))
+                Text("Найдите свой первый трек").font(.title3.bold())
+                Text("Введите название песни или имя артиста").font(.subheadline).foregroundStyle(.secondary)
+            }.frame(maxHeight:.infinity)
+        } else {
+            List {
+                Section {
+                    ForEach(recent,id:\.self) { term in
+                        Button { text = term } label: { Label(term,systemImage:"clock").foregroundColor(.white) }
+                    }.onDelete { recent.remove(atOffsets:$0); save() }
+                } header: {
+                    HStack {
+                        Text("Недавние запросы")
+                        Spacer()
+                        Button("Очистить") { recent = []; save() }
+                    }
+                }
+            }.listStyle(.plain)
+        }
+    }
+    private var results: some View {
+        List {
+            if let first = result.tracks.first {
+                TrackRow(track:first).onTapGesture { play(first) }
+                if !suggestions.isEmpty {
+                    SongShelf(title:"Похожие по звучанию",tracks:suggestions,onSelect:remember).padding(.vertical,8)
+                }
+                ForEach(Array(result.tracks.dropFirst()),id:\.id) { track in
+                    TrackRow(track:track).onTapGesture { play(track) }
+                }
+            }
+            ForEach(result.cards) { card in
+                NavigationLink { destination(card).onAppear { remember() } } label: {
+                    HStack {
+                        CoverView(url:card.cover,size:46,round:card.kind == .artist)
+                        VStack(alignment:.leading) {
+                            Text(card.title).lineLimit(1)
+                            Text(card.sub).font(.footnote).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+            if result.cards.isEmpty && result.tracks.isEmpty { Text(failed ? "Не удалось выполнить поиск" : "Ничего не найдено") }
+        }.listStyle(.plain).scrollDismissesKeyboard(.interactively)
+    }
+    private func play(_ track:Track) {
+        remember()
+        let tracks = result.tracks.filter { p.canPlay($0) }
+        if let index = tracks.firstIndex(of:track) { p.setQueue(tracks,start:index) }
+    }
+    private func save() { UserDefaults.standard.set(recent,forKey:"echo.queries") }
+    private func remember() {
+        guard !query.isEmpty else { return }
+        recent.removeAll { $0.lowercased() == query.lowercased() }
+        recent = Array(([query]+recent).prefix(15))
+        save()
+    }
+    private func search() async {
+        let key = query
+        suggestions = []; result = SearchResult(); failed = false; busy = false
+        guard !key.isEmpty, p.user != nil else { return }
+        busy = true
+        do {
+            try await Task.sleep(nanoseconds:350_000_000)
+            let data = try await p.api.search(key)
+            try Task.checkCancellation()
+            result = data; busy = false
+            if smart, let first = data.tracks.first {
+                let matches = await p.api.similar(to:first)
+                try Task.checkCancellation()
+                suggestions = matches
+            }
+        } catch { if !Task.isCancelled { busy = false; failed = true } }
+    }
     @ViewBuilder private func destination(_ c: Card) -> some View {
         switch c.kind {
         case .artist: TrackListView(title: c.title) { .tracks(try await p.api.artistTracks(c.key)) }
@@ -681,23 +729,6 @@ struct SearchView: View {
         }
     }
 
-    private func schedule(_ q: String) {
-        task?.cancel()
-        let query = q.trimmingCharacters(in: .whitespaces)
-        if query.isEmpty { result = SearchResult(); busy = false; return }
-        task = Task {
-            try? await Task.sleep(nanoseconds: 400_000_000)
-            if Task.isCancelled { return }
-            busy = true
-            do {
-                let r = try await p.api.search(query)
-                if !Task.isCancelled { result = r }
-            } catch {
-                if !Task.isCancelled { p.toast(error.localizedDescription) }
-            }
-            busy = false
-        }
-    }
 }
 
 // MARK: - Настройки
@@ -707,6 +738,7 @@ struct SettingsView: View {
 
     var body: some View {
         Form {
+                Section { NavigationLink("Плеер и текст песен") { AppearanceView() } }
                 Section("Звук") {
                     Picker("Качество потока", selection: $p.quality) {
                         Text("Высокое").tag("high")
@@ -728,6 +760,7 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("Настройки звука")
+            .navigationTitle("Настройки")
+            .miniPlayerInset()
     }
 }
