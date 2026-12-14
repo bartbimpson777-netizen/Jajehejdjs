@@ -40,24 +40,23 @@ func fmtTime(_ s: Double) -> String {
 // MARK: - Корень
 
 struct RootView: View {
+    @EnvironmentObject var look: Look
     @EnvironmentObject var p: Player
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: p.tab == 1 ? [.black, .black] : [p.c1, p.c2, Color(white: 0.03)],
-                           startPoint: .topLeading, endPoint: .bottomTrailing)
-                .overlay(Color.black.opacity(0.28))
-                .animation(.easeInOut(duration: 0.7), value: p.c1)
-                .ignoresSafeArea()
+            Color.black.ignoresSafeArea()
             TabView(selection: $p.tab) {
-                NowPlayingView().tabItem { Label("Плеер", systemImage: "play.circle.fill") }.tag(0)
-                WaveView().tabItem { Label("Волна", systemImage: "waveform") }.tag(1)
+                WaveView().tabItem { Label("Главная", systemImage: "house.fill") }.tag(1)
                 SearchView().tabItem { Label("Поиск", systemImage: "magnifyingglass") }.tag(2)
-                LibraryView().tabItem { Label("Библиотека", systemImage: "music.note.list") }.tag(3)
-                SettingsView().tabItem { Label("Ещё", systemImage: "gearshape") }.tag(4)
+                LibraryView().tabItem { Label("Музыка", systemImage: "music.note.list") }.tag(3)
+                ProfileView().tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
             }
-            .tint(.white)
-            .buttonStyle(.plain)
+            .tint(Color(hex:look.accent))
+            .sheet(isPresented:$p.fullPlayer) {
+                NowPlayingView().background(Aurora().ignoresSafeArea()).foregroundColor(.white)
+                    .buttonStyle(.plain).presentationDragIndicator(.hidden)
+            }
         }
         .overlay(alignment: .top) {
             if let t = p.toastText {
@@ -126,6 +125,9 @@ struct LoginWebView: UIViewRepresentable {
 // MARK: - Экран плеера
 
 struct NowPlayingView: View {
+    @EnvironmentObject var look: Look
+    @EnvironmentObject var community: Community
+    @State private var customize = false
     @EnvironmentObject var p: Player
     @State private var lyrics = false
     @Environment(\.accessibilityReduceMotion) private var reduce
@@ -134,37 +136,46 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cover = min(geo.size.width - 60, max(120, geo.size.height - 365), geo.size.height * 0.48)
+            let cover = min(geo.size.width - 52, max(95, geo.size.height - 360), geo.size.height * 0.51) * look.scale
             VStack(spacing: 12) {
                 HStack {
-                    Button { p.tab = 2 } label: { Image(systemName: "magnifyingglass").frame(width: 44, height: 44) }
+                    Button { p.fullPlayer = false } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
                     Spacer()
-                    Text("ECHO").font(.caption.bold()).tracking(4)
+                    Text(badge).font(.subheadline.weight(.medium))
                     Spacer()
                     Menu {
+                        Button("Оформление") { customize = true }
+                        if let t = p.current {
+                            Button("Закрепить в профиле") { community.profile.favorite = EchoSong(id:t.id,title:t.title,artist:t.artist) }
+                        }
+                        Button(p.shuffle ? "По порядку" : "Перемешать") { p.toggleShuffle() }
+                        Button(p.repeatMode == .off ? "Повторить всё" : p.repeatMode == .all ? "Повторять трек" : "Убрать повтор") { p.cycleRepeat() }
+                        Section("Таймер сна") {
                         ForEach([15,30,45,60], id: \.self) { m in
                             Button("Через \(m) мин") { p.sleepAfter(m) }
                         }
                         if p.sleepUntil != nil { Button("Отменить таймер") { p.sleepAfter(0) } }
+                        }
                     } label: {
-                        Image(systemName: p.sleepUntil == nil ? "moon" : "moon.fill").frame(width: 44, height: 44)
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
                     }
                 }
                 if lyrics {
+                    titles
                     Lyrics().frame(maxHeight: .infinity)
                 } else {
                     Spacer(minLength: 0)
-                    coverView(cover)
+                    if look.artwork { coverView(cover)
                         .id(p.current?.id)
                         .scaleEffect(p.isPlaying ? 1 : 0.91)
                         .animation(reduce ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: p.isPlaying)
                         .gesture(DragGesture(minimumDistance: 50).onEnded { v in
                             if v.translation.width < -50 { p.next() }
                             if v.translation.width > 50 { p.prev() }
-                        })
+                        }) }
                     Spacer(minLength: 0)
+                    titles
                 }
-                titles
                 seekBar
                 controls
                 HStack {
@@ -178,6 +189,8 @@ struct NowPlayingView: View {
                 }.font(.subheadline).padding(.vertical, 12)
             }
             .padding(.horizontal, 22).padding(.bottom, 10)
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.4),value:p.current?.id)
+            .sheet(isPresented:$customize) { NavigationStack { AppearanceView() } }
             .sheet(isPresented: $showQueue) {
                 NavigationStack { QueueView() }.presentationDragIndicator(.visible)
             }
@@ -197,27 +210,26 @@ struct NowPlayingView: View {
             }
         }
         .frame(width: size, height: size)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .clipShape(RoundedRectangle(cornerRadius: look.radius, style: .continuous))
     }
 
     private var badge: String {
         guard let t = p.current else { return "" }
         let base = p.mode == .wave ? "Моя волна" : "Яндекс Музыка"
-        if t.jelly { return "Jellyfin" }
+        if t.independent { return "Echo · Релиз" }
         return p.viaSC ? base + " · SoundCloud (замена)" : base
     }
 
     private var titles: some View {
         HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(badge).font(.caption2).textCase(.uppercase).foregroundColor(.white.opacity(0.45)).frame(height: 14)
                 Text(p.current?.title ?? "Echo Player")
-                    .font(.system(size: 26, weight: .semibold)).lineLimit(1)
+                    .font(.system(size: 26, weight: .bold, design: look.rounded ? .rounded : .default)).lineLimit(1)
                 Text(p.current == nil ? "Запустите Мою волну" : (p.current?.artist ?? ""))
                     .font(.system(size: 17)).foregroundColor(.white.opacity(0.55)).lineLimit(1)
             }
             Spacer()
-            if let t = p.current, !t.jelly {
+            if let t = p.current, !t.independent {
                 Button { Task { await p.toggleLike(t) } } label: {
                     Image(systemName: p.liked.contains(t.id) ? "heart.fill" : "heart")
                         .font(.system(size: 22))
@@ -248,22 +260,20 @@ struct NowPlayingView: View {
 
     private var controls: some View {
         HStack(spacing: 0) {
-            ctl("shuffle", on: p.shuffle && p.mode != .wave) { p.toggleShuffle() }
             ctl("backward.fill") { p.prev() }
             Button { p.togglePlay() } label: {
                 Image(systemName: p.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.system(size: 28)).frame(width: 62, height: 62).foregroundColor(.black).background(.white, in: Circle())
+                    .font(.system(size: 38)).frame(width: 70, height: 64)
             }
 
             ctl("forward.fill") { p.next() }
-            ctl(p.repeatMode == .one ? "repeat.1" : "repeat", on: p.repeatMode != .off) { p.cycleRepeat() }
         }
         .foregroundColor(.white)
     }
 
     private func ctl(_ icon: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 18)).frame(maxWidth: .infinity, minHeight: 48)
+            Image(systemName: icon).font(.system(size: 27)).frame(maxWidth: .infinity, minHeight: 48)
                 .foregroundColor(on ? .yellow : .white.opacity(0.8))
         }
     }
@@ -287,10 +297,10 @@ struct MiniPlayer: View {
                 Button { p.next() } label: { Image(systemName: "forward.fill").font(.title3) }
             }
             .padding(10)
-            .surface(16)
+            .background(LinearGradient(colors:[p.c1,p.c2],startPoint:.leading,endPoint:.trailing),in:RoundedRectangle(cornerRadius:16))
             .padding(.horizontal, 12).padding(.bottom, 6)
             .foregroundColor(.white)
-            .onTapGesture { p.tab = 0 }
+            .onTapGesture { p.fullPlayer = true }
         }
     }
 }
@@ -363,7 +373,7 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button { p.enqueueNext(track) } label: { Label("Играть следующим", systemImage: "text.insert") }
-            if !track.jelly { Button { Task { await p.toggleLike(track) } } label: {
+            if !track.independent { Button { Task { await p.toggleLike(track) } } label: {
                 Label(p.liked.contains(track.id) ? "Убрать из избранного" : "В избранное", systemImage: "heart")
             } }
         }
@@ -462,7 +472,8 @@ struct LibraryView: View {
             List {
                 Section("Моя музыка") {
                     NavigationLink { ImportView() } label: { Label("Перенести плейлист", systemImage: "square.and.arrow.down") }
-                    NavigationLink { ServerView() } label: { Label("Jellyfin", systemImage: "server.rack") }
+                    NavigationLink { ServicesView() } label: { Label("Сервисы", systemImage: "headphones") }
+                    NavigationLink { ProfileSearch() } label: { Label("Люди в Echo",systemImage:"person.2") }
                     NavigationLink { TrackListView(title: "История") { .tracks(p.history) } }
                         label: { Label("История", systemImage: "clock") }
                     NavigationLink { QueueView() } label: { Label("Очередь", systemImage: "list.bullet") }
@@ -530,6 +541,8 @@ struct PlaylistsView: View {
 // MARK: - Моя волна
 
 struct WaveView: View {
+    @EnvironmentObject var c: Community
+    @EnvironmentObject var look: Look
     @EnvironmentObject var p: Player
     private let typeNames = ["activity": "Занятие", "mood": "Настроение", "genre": "Жанр", "epoch": "Эпоха",
                              "local": "Местное", "personal": "Для вас", "author": "Исполнители"]
@@ -541,20 +554,35 @@ struct WaveView: View {
                     Image(systemName: "waveform").font(.title2)
                     Text("ECHO").font(.headline).tracking(4)
                     Spacer()
-                    Button { p.tab = 4 } label: { Image(systemName: "person.crop.circle").font(.title) }
+                    Button { p.tab = 4 } label: { Avatar(profile:c.profile,size:36) }
                 }
-                WaveStage()
+                WaveStage().buttonStyle(.plain)
+                if !p.mixes.isEmpty {
+                    Text("Ваши подборки").font(.title2.bold())
+                    ScrollView(.horizontal,showsIndicators:false) {
+                        HStack(spacing:14) {
+                            ForEach(p.mixes) { mix in
+                                Button { p.playAll(mix.tracks,shuffled:false) } label: {
+                                    VStack(alignment:.leading) {
+                                        CoverView(url:mix.tracks.first?.cover,size:145,radius:14)
+                                        Text(mix.title).font(.headline).lineLimit(1)
+                                    }.frame(width:145)
+                                }.buttonStyle(.plain)
+                            }
+                        }
+                    }
+                }
                 if !p.history.isEmpty {
                     Text("Недавно слушали").font(.title2.bold())
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) {
                             ForEach(p.history.prefix(12)) { t in
                                 Button { p.setQueue([t], start: 0) } label: {
-                                    VStack {
-                                        CoverView(url: t.cover, size: 86, round: true)
+                                    VStack(alignment:.leading) {
+                                        CoverView(url:t.cover,size:135,radius:14)
                                         Text(t.artist).font(.headline).lineLimit(1)
                                         Text(t.title).font(.caption).lineLimit(1).foregroundStyle(.secondary)
-                                    }.padding(12).frame(width: 150)
+                                    }.frame(width:135)
                                 }
                             }
                         }
@@ -579,7 +607,7 @@ struct WaveView: View {
                         }
                     }
                 }
-            }.padding(18)
+            }.padding(18).buttonStyle(.plain)
         }.task(id: p.user?.uid) { await p.loadStations() }
     }
 }
@@ -672,20 +700,7 @@ struct SettingsView: View {
     @EnvironmentObject var p: Player
 
     var body: some View {
-        NavigationStack {
-            Form {
-                Section("Аккаунт") {
-                    NavigationLink("Jellyfin") { ServerView() }
-                    if let u = p.user {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(u.name)
-                            Text(u.login + (u.plus ? " · Яндекс Плюс" : "")).font(.footnote).foregroundColor(.secondary)
-                        }
-                        Button("Выйти", role: .destructive) { p.logout() }
-                    } else {
-                        Button("Войти через Яндекс") { p.showLogin = true }
-                    }
-                }
+        Form {
                 Section("Звук") {
                     Picker("Качество потока", selection: $p.quality) {
                         Text("Высокое").tag("high")
@@ -707,8 +722,6 @@ struct SettingsView: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .navigationTitle("Ещё")
-            .miniPlayerInset()
-        }
+            .navigationTitle("Настройки звука")
     }
 }

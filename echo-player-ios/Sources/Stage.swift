@@ -5,14 +5,15 @@ struct WaveStage: View {
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var moving = false
     private var live: Bool { p.mode == .wave && p.current != nil }
-    private let sun = Color(red: 1, green: 0.95, blue: 0.05)
+    @EnvironmentObject var look: Look
+    private var sun: Color { Color(hex:look.accent) }
 
     var body: some View {
-        VStack(spacing: 28) {
-            Text("Моя волна").font(.system(size: 65, weight: .black)).tracking(-3)
+        VStack(spacing: 20) {
+            Text("Моя волна").font(.system(size:54, weight:.heavy, design:look.rounded ? .rounded : .default)).tracking(-3)
                 .lineLimit(1).minimumScaleFactor(0.5)
             HStack(spacing: 18) {
-                skip("backward.end.fill") { p.prev() }
+                if live { skip("backward.end.fill") { p.prev() } }
                 Button {
                     if live { p.togglePlay() } else { Task { await p.startWave() } }
                 } label: {
@@ -20,14 +21,15 @@ struct WaveStage: View {
                         .font(.system(size: 34)).foregroundColor(.black)
                         .frame(width: 96, height: 96).background(sun, in: Circle())
                 }.accessibilityLabel(live && p.isPlaying ? "Пауза" : "Слушать волну")
-                skip("forward.end.fill") { p.next() }
+                if live { skip("forward.end.fill") { p.next() } }
             }
             if let t = p.current {
                 HStack {
-                    Button { p.tab = 0 } label: {
+                    CoverView(url:t.cover,size:36,radius:9)
+                    Button { p.fullPlayer = true } label: {
                         Text(t.title + " — " + t.artist).font(.headline).lineLimit(1).frame(maxWidth: .infinity)
                     }
-                    if !t.jelly {
+                    if !t.independent {
                         Button { Task { await p.toggleLike(t) } } label: {
                             Image(systemName: p.liked.contains(t.id) ? "heart.fill" : "heart").padding(.horizontal, 10)
                         }
@@ -43,17 +45,17 @@ struct WaveStage: View {
                 }.font(.subheadline.bold()).padding().surface(28)
             }
         }
-        .frame(maxWidth: .infinity).padding(.top, 115).padding(.bottom, 46)
+        .frame(maxWidth: .infinity).padding(.top, 64).padding(.bottom, 34)
         .background {
             ZStack {
-                Ellipse().fill(Color.purple).frame(width: 325, height: 146).rotationEffect(.degrees(moving ? 48 : -32))
-                Ellipse().fill(Color.pink).frame(width: 265, height: 170).rotationEffect(.degrees(moving ? -37 : 42))
+                Ellipse().fill(Color(hex:look.first)).frame(width: 325, height: 146).rotationEffect(.degrees(moving ? 48 : -32))
+                Ellipse().fill(Color(hex:look.second)).frame(width: 265, height: 170).rotationEffect(.degrees(moving ? -37 : 42))
                 Ellipse().fill(sun).frame(width: 192, height: 124).rotationEffect(.degrees(moving ? 15 : -59)).offset(y: -30)
             }
             .blur(radius: 33).opacity(0.91)
             .scaleEffect(moving ? 1.1 : 0.91)
             .onAppear {
-                if !reduce { withAnimation(.easeInOut(duration: 4).repeatForever(autoreverses: true)) { moving = true } }
+                if !reduce && look.motion { withAnimation(.easeInOut(duration:look.speed/2).repeatForever(autoreverses: true)) { moving = true } }
             }
         }
     }

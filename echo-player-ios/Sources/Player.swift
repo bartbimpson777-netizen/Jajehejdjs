@@ -65,7 +65,7 @@ final class Player: ObservableObject {
 
     // интерфейс
     @Published var tab = 1
-    @Published var server: Jellyfin?
+    @Published var fullPlayer = false
     @Published var mixes: [Mix] = [] {
         didSet {
             if let data = try? JSONEncoder().encode(mixes) { UserDefaults.standard.set(data, forKey: "mixes") }
@@ -124,7 +124,7 @@ final class Player: ObservableObject {
         scFallback = d.object(forKey: "scFallback") as? Bool ?? true
         quality = d.string(forKey: "quality") ?? "high"
         scClientID = d.string(forKey: "scClientID") ?? ""
-        if let data = d.data(forKey: "history"), let h = try? JSONDecoder().decode([Track].self, from: data) { history = h }
+        if let data = d.data(forKey: "history"), let h = try? JSONDecoder().decode([Track].self, from: data) { history = h.filter { !$0.id.hasPrefix("jf:") } }
         try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default)
         try? AVAudioSession.sharedInstance().setActive(true)
         setupObservers()
@@ -173,7 +173,7 @@ final class Player: ObservableObject {
     }
 
     func toggleLike(_ t: Track) async {
-        guard !t.jelly else { return }
+        guard !t.independent else { return }
         guard user != nil else { showLogin = true; return }
         let on = !liked.contains(t.id)
         if on { liked.insert(t.id) } else { liked.remove(t.id) }
@@ -227,9 +227,9 @@ final class Player: ObservableObject {
     // MARK: - Воспроизведение
 
     private func resolve(_ t: Track) async throws -> (URL, Bool) {
-        if t.jelly {
-            guard let server else { throw APIError(message: "Войдите в Jellyfin") }
-            return (try server.stream(t), false)
+        if t.independent {
+            guard let url = EchoSong.audioURL(t.id) else { throw APIError(message: "Недоступная запись") }
+            return (url, false)
         }
         var ymErr: Error = APIError(message: "Трек недоступен в Яндекс Музыке")
         if t.available {
@@ -330,7 +330,7 @@ final class Player: ObservableObject {
         started = true
         errors = 0
         addHistory(t)
-        if !t.jelly && mode == .wave && !viaSC && user != nil {
+        if !t.independent && mode == .wave && !viaSC && user != nil {
             let st = waveStation, b = waveBatch
             Task { await api.waveFeedback(st, type: "trackStarted", trackId: t.id, seconds: 0, batch: b) }
         }
@@ -341,7 +341,7 @@ final class Player: ObservableObject {
     private func finalize(ended: Bool) {
         guard started, let t = current else { return }
         started = false
-        guard !t.jelly, user != nil, !viaSC else { return }
+        guard !t.independent, user != nil, !viaSC else { return }
         let sec = position
         let isWave = mode == .wave, st = waveStation, b = waveBatch
         Task {
