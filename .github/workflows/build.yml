@@ -1,0 +1,52 @@
+name: Rift Front
+on: [push, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  game:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: rustup toolchain install 1.86.0 --profile minimal --target wasm32-unknown-unknown
+      - run: rustup override set 1.86.0
+      - run: npm ci
+      - run: npm test
+      - run: npx playwright install --with-deps chromium webkit
+      - run: npm run e2e
+      - run: RIFT_WEBKIT=1 npm run e2e
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RiftFront-Web
+          path: dist/
+          if-no-files-found: error
+  iphone:
+    needs: game
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: RiftFront-Web
+          path: dist/
+      - run: brew install xcodegen
+      - run: xcodegen generate
+      - name: Compile for physical iPhone without signing
+        run: |
+          xcodebuild -project RiftFront.xcodeproj -scheme RiftFront -configuration Release -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
+          mkdir Payload
+          cp -R build/Build/Products/Release-iphoneos/RiftFront.app Payload/
+          test -s Payload/RiftFront.app/index.html
+          test -x Payload/RiftFront.app/RiftFront
+          plutil -lint Payload/RiftFront.app/Info.plist
+          zip -qr RiftFront-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RiftFront-iPhone-unsigned
+          path: RiftFront-unsigned.ipa
+          if-no-files-found: error

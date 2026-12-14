@@ -1,7 +1,7 @@
 {
   "name": "rift",
-  "version": "1.0.0",
-  "description": "",
+  "version": "0.2.0",
+  "description": "Rift Front — мобильный 3D-шутер с ботами и техникой",
   "scripts": {
     "test": "cargo test && npm run build && node --test tests/*.test.js",
     "build": "cargo build --target wasm32-unknown-unknown --release && node build.mjs",
@@ -17,5 +17,6 @@
   "devDependencies": {
     "@playwright/test": "^1.56.1",
     "prettier": "^3.6.2"
-  }
+  },
+  "private": true
 }
