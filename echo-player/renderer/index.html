@@ -38,10 +38,12 @@
 
 <header id="top">
   <nav class="tabs">
+    <strong class="brand"><svg class="ic"><use href="#i-wave"/></svg>ECHO</strong>
     <button class="tab active" data-tab="media">Медиа</button>
     <button class="tab" data-tab="library">Библиотека</button>
   </nav>
   <div class="top-right">
+    <button id="connect" class="pill glass">Источники и импорт</button>
     <button id="btnSearch" class="plain" title="Поиск (Ctrl+F)"><svg class="ic"><use href="#i-search"/></svg></button>
     <button id="avatar" class="avatar" title="Аккаунт"><svg class="ic"><use href="#i-user"/></svg></button>
   </div>
@@ -80,6 +82,13 @@
         </div>
       </div>
     </div>
+    <div class="extras">
+      <button id="lyricsToggle" class="pill glass" title="Поиск по названию, альбому и исполнителю в LRCLIB">Текст</button>
+      <select id="sleep" class="pill glass" aria-label="Таймер сна">
+        <option value="0">Таймер сна</option><option value="15">15 мин</option><option value="30">30 мин</option><option value="45">45 мин</option><option value="60">60 мин</option>
+      </select>
+    </div>
+    <div id="lyrics" hidden></div>
     <div class="strip-wrap">
       <div class="strip-label">Очередь</div>
       <div id="strip" class="strip"></div>
@@ -104,11 +113,17 @@
 
   <!-- Моя волна -->
   <section id="v-wave" class="view" hidden>
-    <div class="wave-hero glass" id="waveHero">
-      <div class="wave-orb"><svg class="ic"><use href="#i-wave"/></svg></div>
-      <div><h3>Моя волна</h3><div class="sub">Бесконечная музыка по вашим вкусам</div></div>
-      <button id="waveGo" class="glass pill active">Слушать</button>
+    <div id="waveHero">
+      <div class="aura"><i></i><i></i><i></i></div>
+      <h3>Моя волна</h3>
+      <div class="transport">
+        <button id="wavePrev" title="Назад"><svg class="ic"><use href="#i-prev"/></svg></button>
+        <button id="waveGo" title="Слушать волну"><svg class="ic"><use href="#i-play"/></svg></button>
+        <button id="waveNext" title="Далее"><svg class="ic"><use href="#i-next"/></svg></button>
+      </div>
+      <div class="wave-status"><button id="waveTrack">Войти в Яндекс Музыку</button><button id="waveLike" title="Нравится" hidden></button></div>
     </div>
+    <div id="recent"></div>
     <div id="stations"></div>
   </section>
 
@@ -120,12 +135,56 @@
 
   <!-- Настройки -->
   <section id="v-settings" class="view" hidden></section>
+  <section class="view" id="v-sources" hidden>
+    <h3>Источники и импорт</h3>
+    <div class="sources">
+      <div>
+        <div class="glass panel"><h4>Яндекс Музыка</h4><button class="pill glass" id="ymLogin"></button></div>
+        <div class="glass panel"><h4>Jellyfin</h4>
+          <form id="serverLogin">
+            <input required type="url" placeholder="https://music.example.com" id="server">
+            <input required placeholder="Имя пользователя" id="login">
+            <input required type="password" placeholder="Пароль" id="password">
+            <small>Подключайтесь только к своему серверу. Вход действует до закрытия Echo.</small>
+            <button class="pill glass">Войти</button>
+          </form>
+          <form id="serverSearch" hidden>
+            <input placeholder="Исполнитель или трек" id="serverQuery">
+            <small>До 200 треков за поиск</small>
+            <button class="pill glass">Открыть треки</button>
+            <button class="pill" type="button" id="disconnect">Выйти</button>
+          </form>
+        </div>
+        <button class="pill glass" id="myFiles">Локальные файлы</button>
+      </div>
+      <div>
+        <form id="importer" class="glass panel">
+          <h4>Перенести плейлист</h4>
+          <small>Вставьте полную ссылку Deezer или Яндекс Музыки (/users/…/playlists/…), список треков или выберите CSV, TXT, M3U с EXTINF. Echo ищет совпадения в Яндекс Музыке и сохраняет их на этом устройстве.</small>
+          <input id="mixName" placeholder="Название подборки">
+          <textarea required id="mixInput" rows="4" placeholder="Ссылка или Исполнитель — Трек"></textarea>
+          <input type="file" id="mixFile" accept=".csv,.tsv,.txt,.m3u,.m3u8">
+          <button class="pill glass" id="transfer">Перенести</button>
+          <button type="button" class="pill" id="cancel" hidden>Отменить</button>
+          <small id="progress" role="status"></small>
+        </form>
+        <div id="mixes"></div>
+      </div>
+    </div>
+  </section>
 </main>
+<div id="mini" hidden>
+  <button id="miniTrack"></button>
+  <button id="miniPrev" title="Назад"><svg class="ic"><use href="#i-prev"/></svg></button>
+  <button id="miniPlay" title="Пауза / Играть"></button>
+  <button id="miniNext" title="Далее"><svg class="ic"><use href="#i-next"/></svg></button>
+</div>
 
 <div id="toast"></div>
 <div id="menu" class="menu glass" hidden></div>
 <audio id="audio" preload="auto"></audio>
 
+<script src="transfer.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

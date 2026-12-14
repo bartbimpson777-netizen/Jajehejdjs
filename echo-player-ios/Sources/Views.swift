@@ -3,17 +3,10 @@ import WebKit
 
 // MARK: - Оформление
 
-struct GlassStyle: ViewModifier {
-    var radius: CGFloat
-    func body(content: Content) -> some View {
-        content
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).stroke(Color.white.opacity(0.14), lineWidth: 1))
-    }
-}
-
 extension View {
-    func glass(_ radius: CGFloat = 16) -> some View { modifier(GlassStyle(radius: radius)) }
+    func surface(_ radius: CGFloat) -> some View {
+        background(Color.white.opacity(0.085), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
+    }
 }
 
 struct CoverView: View {
@@ -64,6 +57,7 @@ struct RootView: View {
                 SettingsView().tabItem { Label("Ещё", systemImage: "gearshape") }.tag(4)
             }
             .tint(.white)
+            .buttonStyle(.plain)
         }
         .overlay(alignment: .top) {
             if let t = p.toastText {
@@ -71,7 +65,7 @@ struct RootView: View {
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .padding(.horizontal, 16).padding(.vertical, 10)
-                    .glass(14)
+                    .background(Color(white: 0.14), in: Capsule())
                     .padding(.horizontal, 24).padding(.top, 8)
                     .transition(.opacity)
             }
@@ -181,7 +175,7 @@ struct NowPlayingView: View {
                     if let end = p.sleepUntil { Text(end, style: .timer).monospacedDigit() }
                     Spacer()
                     Button { showQueue = true } label: { Label("Очередь", systemImage: "list.bullet") }
-                }.font(.subheadline).padding(14).glass(26)
+                }.font(.subheadline).padding(.vertical, 12)
             }
             .padding(.horizontal, 22).padding(.bottom, 10)
             .sheet(isPresented: $showQueue) {
@@ -197,15 +191,13 @@ struct NowPlayingView: View {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 ZStack {
-                    LinearGradient(colors: [.indigo, .pink, .orange], startPoint: .topLeading, endPoint: .bottomTrailing)
+                    Color(white: 0.12)
                     Image(systemName: "waveform").font(.system(size: 74)).foregroundColor(.white.opacity(0.3))
                 }
             }
         }
         .frame(width: size, height: size)
         .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).stroke(Color.white.opacity(0.18), lineWidth: 1))
-        .shadow(color: .black.opacity(0.4), radius: 18, y: 8)
     }
 
     private var badge: String {
@@ -295,7 +287,7 @@ struct MiniPlayer: View {
                 Button { p.next() } label: { Image(systemName: "forward.fill").font(.title3) }
             }
             .padding(10)
-            .glass(16)
+            .surface(16)
             .padding(.horizontal, 12).padding(.bottom, 6)
             .foregroundColor(.white)
             .onTapGesture { p.tab = 0 }
@@ -432,7 +424,7 @@ struct LoginPrompt: View {
             Image(systemName: "person.crop.circle.badge.questionmark").font(.system(size: 48)).foregroundColor(.white.opacity(0.4))
             Text(text).multilineTextAlignment(.center).foregroundColor(.white.opacity(0.6))
             Button("Войти через Яндекс") { p.showLogin = true }
-                .padding(.horizontal, 22).padding(.vertical, 12).glass(14)
+                .padding(.horizontal, 22).padding(.vertical, 12).surface(14)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -563,7 +555,6 @@ struct WaveView: View {
                                         Text(t.artist).font(.headline).lineLimit(1)
                                         Text(t.title).font(.caption).lineLimit(1).foregroundStyle(.secondary)
                                     }.padding(12).frame(width: 150)
-                                    .background(LinearGradient(colors: [p.c1.opacity(0.55), .clear], startPoint: .top, endPoint: .bottom), in: RoundedRectangle(cornerRadius: 60))
                                 }
                             }
                         }
@@ -571,23 +562,23 @@ struct WaveView: View {
                 }
                 if p.user == nil {
                     Button { p.tab = 3 } label: {
-                        Label("Моя библиотека и импорт", systemImage: "music.note.list").frame(maxWidth: .infinity).padding().glass(24)
+                        Label("Моя библиотека и импорт", systemImage: "music.note.list").frame(maxWidth: .infinity).padding()
                     }
                 }
-                        let groups = Dictionary(grouping: p.stations.filter { $0.id != YandexAPI.waveID }, by: { $0.type })
-                        ForEach(groups.keys.sorted(), id: \.self) { type in
-                            Text(typeNames[type] ?? type).font(.headline).padding(.top, 4)
-                            LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], alignment: .leading, spacing: 8) {
-                                ForEach(groups[type] ?? []) { s in
-                                    Button { Task { await p.startWave(s.id) } } label: {
-                                        Text(s.name).font(.subheadline).lineLimit(1)
-                                            .padding(.horizontal, 12).padding(.vertical, 9)
-                                            .frame(maxWidth: .infinity).glass(18)
-                                    }
-                                    .foregroundColor(.white)
-                                }
+                let groups = Dictionary(grouping: p.stations.filter { $0.id != YandexAPI.waveID }, by: { $0.type })
+                ForEach(groups.keys.sorted(), id: \.self) { type in
+                    Text(typeNames[type] ?? type).font(.headline).padding(.top, 4)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 110), spacing: 8)], alignment: .leading, spacing: 8) {
+                        ForEach(groups[type] ?? []) { s in
+                            Button { Task { await p.startWave(s.id) } } label: {
+                                Text(s.name).font(.subheadline).lineLimit(1)
+                                    .padding(.horizontal, 12).padding(.vertical, 9)
+                                    .frame(maxWidth: .infinity).surface(18)
                             }
+                            .foregroundColor(.white)
                         }
+                    }
+                }
             }.padding(18)
         }.task(id: p.user?.uid) { await p.loadStations() }
     }

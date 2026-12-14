@@ -1,6 +1,7 @@
 {
   "name": "echo-player",
-  "version": "0.1.0",
+  "version": "0.2.0",
+  "repository": "github:bartbimpson777-netizen/Jajehejdjs",
   "description": "Лёгкий плеер для Яндекс Музыки и локальных файлов",
   "main": "src/main.js",
   "private": true,

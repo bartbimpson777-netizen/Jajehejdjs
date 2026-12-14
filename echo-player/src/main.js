@@ -83,6 +83,28 @@ async function authStatus() {
 }
 
 function setupIpc() {
+  let server;
+  ipcMain.handle('jf:login', async (_, address, login, password) => {
+    const Jellyfin = require('./jellyfin');
+    const client = new Jellyfin(address);
+    await client.login(login, password);
+    server = client;
+  });
+  ipcMain.handle('jf:logout', async () => {
+    const old = server;
+    server = null;
+    await old?.request('Sessions/Logout', {}).catch(() => {});
+  });
+  ipcMain.handle('jf:songs', (_, query) => server.songs(query));
+  ipcMain.handle('jf:stream', (_, track) => {
+    if (!server) throw new Error('Войдите в Jellyfin');
+    return server.stream(track);
+  });
+  ipcMain.handle('deezer', async (_, id, index) => {
+    if (!/^\d+$/.test(id) || !Number.isInteger(index)) throw new Error('Неверная ссылка');
+    const r = await net.fetch('https://api.deezer.com/playlist/' + id + '/tracks?limit=100&index=' + index, { signal: AbortSignal.timeout(15000) });
+    return r.json();
+  });
   ipcMain.handle('auth:status', authStatus);
   ipcMain.handle('auth:login', async () => {
     const token = await oauthLogin();

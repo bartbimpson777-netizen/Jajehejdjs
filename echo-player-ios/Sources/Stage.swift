@@ -10,7 +10,7 @@ struct WaveStage: View {
     var body: some View {
         VStack(spacing: 28) {
             Text("Моя волна").font(.system(size: 65, weight: .black)).tracking(-3)
-                .lineLimit(1).minimumScaleFactor(0.5).shadow(radius: 20)
+                .lineLimit(1).minimumScaleFactor(0.5)
             HStack(spacing: 18) {
                 skip("backward.end.fill") { p.prev() }
                 Button {
@@ -40,7 +40,7 @@ struct WaveStage: View {
             } else {
                 Button(p.user == nil ? "Войти в Яндекс Музыку" : "Открыть библиотеку") {
                     if p.user == nil { p.showLogin = true } else { p.tab = 3 }
-                }.font(.subheadline.bold()).padding().glass(28)
+                }.font(.subheadline.bold()).padding().surface(28)
             }
         }
         .frame(maxWidth: .infinity).padding(.top, 115).padding(.bottom, 46)
@@ -60,7 +60,7 @@ struct WaveStage: View {
 
     private func skip(_ icon: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.title3).frame(width: 54, height: 54).background(.white.opacity(0.12), in: Circle())
+            Image(systemName: icon).font(.title3).frame(width: 54, height: 54)
         }.disabled(!live)
     }
 }

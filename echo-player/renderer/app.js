@@ -1,5 +1,5 @@
 'use strict';
-/* Echo Player — рендерер. Без фреймворков: минимум памяти и анимаций. */
+/* Echo Player — рендерер. Без фреймворков: адаптивный интерфейс. */
 const api = window.api;
 const $ = (s, r = document) => r.querySelector(s);
 const ic = (n) => `<svg class="ic"><use href="#i-${n}"/></svg>`;
@@ -17,7 +17,7 @@ const S = {
   shuffle: false, repeat: 'off',
   history: load('echo.history', []),
   local: [], stations: null,
-  settings: Object.assign({ blur: false, dynbg: true, quality: 'high', volume: 0.8, muted: false, scFallback: true }, load('echo.settings', {})),
+  settings: Object.assign({ dynbg: true, quality: 'high', volume: 0.8, muted: false, scFallback: true }, load('echo.settings', {})),
   tab: 'media', section: 'player', prevSection: 'player', view: 'player', navTok: 0, searchTok: 0,
 };
 const P = { token: 0, hls: null, started: false, back: [], errors: 0, netRetry: 0, lastSec: -1, seekDrag: false };
@@ -29,7 +29,6 @@ const isCur = (t) => { const c = cur(); return !!c && c.id === t.id; };
 
 function saveSettings() { save('echo.settings', S.settings); }
 function applySettings() {
-  document.body.classList.toggle('blur', !!S.settings.blur);
   document.body.classList.toggle('nodyn', !S.settings.dynbg);
   audio.volume = S.settings.volume;
   audio.muted = !!S.settings.muted;
@@ -129,6 +128,7 @@ async function playIndex(i) {
   try {
     let src;
     if (t.source === 'local') src = { url: t.url, kind: 'file' };
+    else if (t.source === 'jf') src = await api.jelly.stream(t);
     else src = await resolveYm(t);
     if (token !== P.token) return;
     if (t._via === 'sc') $('#badge').textContent = (S.mode === 'wave' ? 'Моя волна · ' : '') + 'SoundCloud (замена)';
@@ -143,6 +143,7 @@ async function playIndex(i) {
 }
 
 function setQueue(tracks, start = 0) {
+  finalize(false);
   S.mode = 'normal'; S.queue = tracks.slice(); P.back = [];
   updateModeButtons();
   playIndex(start);
@@ -217,7 +218,7 @@ async function startWave(station = 'user:onyourwave') {
     S.mode = 'wave'; S.wave = { station, batchId: r.batchId, p: null };
     S.queue = r.tracks; P.back = []; S.shuffle = false;
     updateModeButtons();
-    S.tab = 'media'; renderTabs(); go('player');
+    S.tab = 'media'; renderTabs(); go('wave');
     playIndex(0);
   } catch (e) { toast(errMsg(e)); }
 }
@@ -290,9 +291,11 @@ function updatePosition() {
 const thumbHtml = (t) => { const u = t.thumb || t.cover; return u ? `<img loading="lazy" decoding="async" src="${esc(u)}" alt="">` : `<div class="ph">${ic('music')}</div>`; };
 
 function renderTrack(t, token) {
-  $('#tArtist').textContent = t.artist || t.title;
-  $('#tTitle').textContent = t.artist ? t.title : (t.album || '');
-  $('#badge').textContent = S.mode === 'wave' ? 'Моя волна' : (t.source === 'ym' ? 'Яндекс Музыка' : 'Локальный файл');
+  $('#tArtist').textContent = t.title;
+  $('#tTitle').textContent = t.artist || t.album || '';
+  syncTransport();
+  if (lyricsOpen) loadLyrics();
+  $('#badge').textContent = S.mode === 'wave' ? 'Моя волна' : (t.source === 'ym' ? 'Яндекс Музыка' : t.source === 'jf' ? 'Jellyfin' : 'Локальный файл');
   $('#tCur').textContent = '0:00'; $('#tDur').textContent = fmt(t.duration);
   paint($('#seek'), 0);
   $('#btnLike').style.visibility = t.source === 'ym' ? 'visible' : 'hidden';
@@ -366,6 +369,7 @@ function updateLikeBtn() {
   const b = $('#btnLike');
   b.classList.toggle('on', on);
   b.innerHTML = ic(on ? 'heart-fill' : 'heart');
+  $('#waveLike').innerHTML = b.innerHTML;
 }
 async function toggleLike(t, btn) {
   if (!S.user && !(await doLogin())) return;
@@ -388,6 +392,7 @@ function setUser(u) {
   S.user = u && u.loggedIn ? u : null;
   const a = $('#avatar');
   a.innerHTML = S.user ? esc((S.user.name || S.user.login || '?').trim().charAt(0).toUpperCase()) : ic('user');
+  syncTransport();
   a.title = S.user ? S.user.name || S.user.login : 'Войти через Яндекс';
 }
 async function doLogin() {
@@ -408,10 +413,10 @@ async function doLogout() {
 // ---------------------------------------------------------------- навигация
 const NAVS = {
   media: [['player', 'music', 'Плеер'], ['wave', 'wave', 'Моя волна'], ['queue', 'queue', 'Очередь'], ['history', 'history', 'История'], ['favorites', 'heart', 'Избранное'], ['settings', 'gear', 'Настройки']],
-  library: [['playlists', 'grid', 'Плейлисты'], ['local', 'folder', 'Локальные файлы'], ['favorites', 'heart', 'Избранное'], ['history', 'history', 'История']],
+  library: [['sources','plus','Источники и импорт'], ['playlists', 'grid', 'Плейлисты'], ['local', 'folder', 'Локальные файлы'], ['favorites', 'heart', 'Избранное'], ['history', 'history', 'История']],
 };
-const VIEWS = ['player', 'list', 'grid', 'wave', 'search', 'settings'];
-function showView(v) { VIEWS.forEach((n) => { $('#v-' + n).hidden = n !== v; }); S.view = v; }
+const VIEWS = ['player', 'list', 'grid', 'wave', 'search', 'settings', 'sources'];
+function showView(v) { VIEWS.forEach((n) => { $('#v-' + n).hidden = n !== v; }); S.view = v; syncTransport(); }
 function renderTabs() { document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === S.tab)); }
 function renderNav() {
   $('#nav').innerHTML = NAVS[S.tab].map(([id, icon, title]) =>
@@ -421,9 +426,9 @@ function go(name) {
   if (S.section && S.section !== 'search') S.prevSection = S.section;
   S.section = name; S.navTok++;
   renderNav();
-  ({ player: () => showView('player'), wave: openWave, queue: () => openQueue(), history: openHistory, favorites: openFavorites, settings: openSettings, playlists: openPlaylists, local: openLocal }[name])();
+  ({ sources: openSources, player: () => showView('player'), wave: openWave, queue: () => openQueue(), history: openHistory, favorites: openFavorites, settings: openSettings, playlists: openPlaylists, local: openLocal }[name])();
 }
-function setTab(tab) { S.tab = tab; renderTabs(); go(tab === 'media' ? 'player' : 'playlists'); }
+function setTab(tab) { S.tab = tab; renderTabs(); go(tab === 'media' ? 'wave' : 'sources'); }
 
 // ---------------------------------------------------------------- списки
 const rowsEl = $('#rows');
@@ -637,8 +642,10 @@ async function openPlaylist(uid, kind, title) {
 const TYPE_RU = { activity: 'Занятие', mood: 'Настроение', genre: 'Жанр', epoch: 'Эпоха', local: 'Местное', personal: 'Для вас', author: 'Исполнители' };
 async function openWave() {
   showView('wave');
+  $('#recent').innerHTML = S.history.length ? '<h4>Недавно слушали</h4><div class="recent-grid">' +
+    S.history.slice(0, 6).map((t,i) => `<button data-recent="${i}">${thumbHtml(t)}<b>${esc(t.artist || t.title)}</b><span>${esc(t.title)}</span></button>`).join('') + '</div>' : '';
   const box = $('#stations');
-  if (!S.user) { box.innerHTML = '<div class="empty">Войдите, чтобы настроить волну под себя.</div>'; return; }
+  if (!S.user) { box.innerHTML = '<div class="empty">Подключите Яндекс для персональной волны или выберите другой источник.</div>'; return; }
   if (!S.stations) {
     box.innerHTML = '<div class="empty">Загрузка станций…</div>';
     try { S.stations = await api.ym('stations'); } catch { S.stations = []; }
@@ -648,7 +655,15 @@ async function openWave() {
   box.innerHTML = Object.entries(groups).map(([type, list]) =>
     `<div class="section-title">${esc(TYPE_RU[type] || type)}</div><div class="chips">${list.map((s) => `<button class="chip" data-st="${esc(s.id)}">${esc(s.name)}</button>`).join('')}</div>`).join('');
 }
-$('#waveGo').addEventListener('click', () => startWave());
+$('#waveGo').onclick = () => S.mode === 'wave' && cur() ? togglePlay() : startWave();
+$('#wavePrev').onclick = prev;
+$('#waveNext').onclick = () => next(false);
+$('#waveLike').onclick = () => $('#btnLike').click();
+$('#waveTrack').onclick = () => cur() ? go('player') : S.user ? startWave() : doLogin();
+$('#recent').onclick = e => {
+  const b = e.target.closest('[data-recent]');
+  if (b) setQueue(S.history, +b.dataset.recent);
+};
 $('#stations').addEventListener('click', (e) => { const c = e.target.closest('[data-st]'); if (c) startWave(c.dataset.st); });
 
 // ---- поиск
@@ -735,7 +750,7 @@ function openSettings() {
     <div class="set-group"><h4>Внешний вид и ресурсы</h4>
       ${sw('dynbg', 'Динамический фон по обложке', 'Цвета берутся из обложки; без анимации')}
       ${sw('scFallback', 'Недоступные в Яндексе треки — через SoundCloud', 'Трек ищется по названию и исполнителю; играют только полные версии')}
-      ${sw('blur', 'Эффект стекла (размытие)', 'Красивее, но нагружает видеокарту. По умолчанию выключено')}</div>
+      </div>
     <div class="set-group"><h4>SoundCloud</h4>
       <div class="set-row"><div>client_id SoundCloud<small id="scState">${S.sc && S.sc.manual ? 'Задан вручную' : 'Не задан — попробую получить автоматически (неофициально)'}</small></div>
       <div class="actions"><input id="scId" class="search-input glass" style="width:17rem;padding:.6rem 1rem;font-size:1rem" placeholder="client_id" value="" autocomplete="off" spellcheck="false"><button class="glass pill" data-do="scsave">Сохранить</button></div></div></div>
@@ -813,7 +828,7 @@ function activateSel() {
 const SECTION_KEYS = { 1: 'player', 2: 'wave', 3: 'queue', 4: 'history', 5: 'favorites', 6: 'settings' };
 
 document.addEventListener('keydown', (e) => {
-  const typing = e.target.tagName === 'INPUT';
+  const typing = ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName);
   if (e.key === 'Escape') {
     if (!menu.hidden) { menu.hidden = true; return; }
     if (S.section === 'search') closeSearch(); else if (S.view !== 'player') { S.tab = 'media'; renderTabs(); go('player'); }
@@ -894,13 +909,177 @@ if ('mediaSession' in navigator) {
   h('seekto', (d) => { audio.currentTime = d.seekTime; });
 }
 
+// Общие кнопки волны и мини-плеера
+function syncTransport() {
+  const t = cur(), wave = !!t && S.mode === 'wave', playing = !audio.paused;
+  document.body.classList.toggle('playing', playing);
+  document.body.classList.toggle('home', S.view === 'wave');
+  $('#wavePrev').disabled = $('#waveNext').disabled = !wave;
+  $('#waveGo').innerHTML = ic(wave && playing ? 'pause' : 'play');
+  $('#waveTrack').textContent = t ? [t.title, t.artist].filter(Boolean).join(' — ') : S.user ? 'Слушать персональную волну' : 'Войти в Яндекс Музыку';
+  $('#waveLike').hidden = t?.source !== 'ym';
+  $('#mini').hidden = !t || ['wave','player'].includes(S.view);
+  $('#miniPlay').innerHTML = ic(playing ? 'pause' : 'play');
+  if (t) $('#miniTrack').innerHTML = thumbHtml(t) + '<span>' + esc(t.title) + ' · ' + esc(t.artist) + '</span>';
+}
+for (const event of ['playing','pause','ended']) audio.addEventListener(event, syncTransport);
+$('#miniTrack').onclick = () => { S.tab = 'media'; renderTabs(); go('player'); };
+$('#miniPlay').onclick = togglePlay;
+$('#miniPrev').onclick = prev;
+$('#miniNext').onclick = () => next(false);
+let sleepTimeout;
+$('#sleep').onchange = e => {
+  clearTimeout(sleepTimeout);
+  const minutes = Number(e.target.value);
+  if (minutes) sleepTimeout = setTimeout(() => {
+    audio.pause();
+    $('#sleep').value = '0';
+  }, minutes * 60000);
+  toast(minutes ? 'Пауза через ' + minutes + ' мин' : 'Таймер выключен');
+};
+
+let lyricsOpen = false, lyrics = [], activeLine = -1, lyricJob;
+function lyricPosition() {
+  if (!lyricsOpen || !lyrics.length || S.view !== 'player') return;
+  const index = lyrics.findLastIndex(line => line.time <= audio.currentTime);
+  if (index === activeLine) return;
+  const box = $('#lyrics');
+  box.children[activeLine]?.classList.remove('active');
+  activeLine = index;
+  const line = box.children[index];
+  if (!line) return;
+  line.classList.add('active');
+  box.scrollTo({ top: line.offsetTop - (box.clientHeight - line.offsetHeight) / 2,
+    behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+}
+async function loadLyrics() {
+  const t = cur(), box = $('#lyrics');
+  lyricJob?.abort();
+  const job = lyricJob = new AbortController();
+  lyrics = []; activeLine = -1;
+  box.textContent = t ? 'Ищу текст в LRCLIB…' : 'Выберите трек';
+  box.scrollTop = 0;
+  if (!t) return;
+  const params = new URLSearchParams({ track_name: t.title, artist_name: t.artist || '', album_name: t.album || '', duration: Math.round(t.duration || 0) });
+  try {
+    const r = await fetch('https://lrclib.net/api/get?' + params, { signal: AbortSignal.any([job.signal, AbortSignal.timeout(12000)]) });
+    if (r.status === 404) { if (!job.signal.aborted) box.textContent = 'Для этого трека нет текста'; return; }
+    if (!r.ok) throw Error();
+    const json = await r.json();
+    if (job.signal.aborted) return;
+    lyrics = parseLrc(json.syncedLyrics || '');
+    if (!lyrics.length) { box.textContent = json.plainLyrics || 'Для этого трека нет текста'; return; }
+    box.innerHTML = lyrics.map((l,i) => `<button data-line="${i}">${esc(l.words)}</button>`).join('');
+    lyricPosition();
+  } catch { if (!job.signal.aborted) box.textContent = 'Не удалось загрузить текст'; }
+}
+$('#lyrics').onclick = e => {
+  if (e.target.dataset.line && isFinite(audio.duration)) audio.currentTime = lyrics[+e.target.dataset.line].time;
+};
+$('#lyricsToggle').onclick = () => {
+  lyricsOpen = !lyricsOpen;
+  $('#v-player').classList.toggle('reading', lyricsOpen);
+  $('#lyrics').hidden = !lyricsOpen;
+  $('#lyricsToggle').textContent = lyricsOpen ? 'Скрыть текст' : 'Текст';
+  if (lyricsOpen) loadLyrics(); else lyricJob?.abort();
+};
+audio.addEventListener('timeupdate', () => {
+  $('.wave-status').style.setProperty('--progress', (dur() ? 100 * audio.currentTime / dur() : 0) + '%');
+  lyricPosition();
+});
+
+// Источники и перенос
+const mixes = load('echo.mixes', []);
+let importJob;
+function renderMixes() {
+  $('#mixes').innerHTML = mixes.map((mix,i) => `<div class="mix glass"><button data-open="${i}">${thumbHtml(mix.tracks[0])}<span>${esc(mix.title)} · ${mix.tracks.length}</span></button><button data-delete="${i}" title="Удалить подборку">${ic('x')}</button></div>`).join('');
+}
+function openSources() {
+  showView('sources');
+  $('#ymLogin').textContent = S.user ? 'Выйти · ' + S.user.name : 'Войти через Яндекс';
+  renderMixes();
+}
+$('#connect').onclick = () => setTab('library');
+$('#myFiles').onclick = () => go('local');
+$('#ymLogin').onclick = async () => {
+  if (S.user) await doLogout(); else await doLogin();
+  if (S.view === 'sources') openSources();
+};
+$('#server').value = load('echo.server','');
+$('#serverLogin').onsubmit = async e => {
+  e.preventDefault();
+  const button = $('#serverLogin button');
+  button.disabled = true;
+  try {
+    await api.jelly.login($('#server').value, $('#login').value, $('#password').value);
+    save('echo.server', $('#server').value);
+    $('#serverLogin').hidden = true;
+    $('#serverSearch').hidden = false;
+  } catch (error) { toast(errMsg(error)); }
+  finally { $('#password').value = ''; button.disabled = false; }
+};
+$('#serverSearch').onsubmit = async e => {
+  e.preventDefault();
+  const nav = S.navTok;
+  try {
+    const tracks = await api.jelly.songs($('#serverQuery').value);
+    if (nav === S.navTok) openList({ title:'Jellyfin', tracks, actions: playActions() });
+  } catch (error) { toast(errMsg(error)); }
+};
+$('#disconnect').onclick = () => {
+  if (cur()?.source === 'jf') { audio.pause(); audio.removeAttribute('src'); audio.load(); }
+  api.jelly.logout();
+  $('#serverLogin').hidden = false;
+  $('#serverSearch').hidden = true;
+};
+$('#mixFile').onchange = async e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  if (file.size > 2000000) return toast('Файл больше 2 МБ');
+  $('#mixInput').value = await file.text();
+  $('#mixName').value ||= file.name.replace(/\.[^.]+$/, '');
+};
+$('#cancel').onclick = () => importJob?.abort();
+$('#importer').onsubmit = async e => {
+  e.preventDefault();
+  if (importJob || (!S.user && !(await doLogin()))) return;
+  const progress = $('#progress');
+  const job = importJob = new AbortController();
+  const title = $('#mixName').value.trim() || 'Подборка ' + (mixes.length+1);
+  $('#transfer').disabled = true;
+  $('#cancel').hidden = false;
+  progress.textContent = 'Читаю плейлист…';
+  try {
+    const [tracks, total] = await importTracks($('#mixInput').value.trim(), api.ym,
+      (i,n) => { progress.textContent = 'Ищу треки · ' + i + ' из ' + n; }, job.signal);
+    job.signal.throwIfAborted();
+    if (!tracks.length) throw new Error('Совпадений нет');
+    const mix = {title, tracks};
+    localStorage.setItem('echo.mixes', JSON.stringify([mix, ...mixes]));
+    mixes.unshift(mix);
+    progress.textContent = 'Перенесено ' + tracks.length + ' из ' + total;
+    $('#importer').reset();
+    renderMixes();
+  } catch (error) { progress.textContent = job.signal.aborted ? 'Отменено' : errMsg(error); }
+  finally { importJob = null; $('#transfer').disabled = false; $('#cancel').hidden = true; }
+};
+$('#mixes').onclick = e => {
+  const button = e.target.closest('button');
+  if (!button) return;
+  const {open, delete: remove} = button.dataset;
+  if (open != null) openList({...mixes[open], actions: playActions()});
+  else if (remove != null && confirm('Удалить подборку из Echo?')) {
+    mixes.splice(+remove, 1); save('echo.mixes', mixes); renderMixes();
+  }
+};
+
 // ---------------------------------------------------------------- старт
 (async function init() {
   const plat = { win32: 'win', darwin: 'darwin', linux: 'linux' }[api.platform] || 'linux';
   document.body.classList.add('plat-' + plat);
   applySettings(); updateModeButtons(); renderTabs(); renderStrip();
-  go('player');
+  go('wave');
   try { S.sc = await api.sc('status'); } catch { S.sc = null; }
   try { S.local = await api.local.list(); } catch { S.local = []; }
-  try { const st = await api.auth.status(); setUser(st); if (st.loggedIn) loadLiked(); } catch { setUser(null); }
+  try { const st = await api.auth.status(); setUser(st); if (st.loggedIn) { loadLiked(); if (S.view === 'wave') openWave(); } } catch { setUser(null); }
 })();
