@@ -15,7 +15,7 @@ const S = {
   user: null, liked: new Set(),
   queue: [], index: -1, mode: 'normal', wave: { station: 'user:onyourwave', batchId: null, p: null },
   shuffle: false, repeat: 'off',
-  history: load('echo.history', []),
+  history: load('echo.history', []).filter(t => t.source !== 'jf'),
   local: [], stations: null,
   settings: Object.assign({ dynbg: true, quality: 'high', volume: 0.8, muted: false, scFallback: true }, load('echo.settings', {})),
   tab: 'media', section: 'player', prevSection: 'player', view: 'player', navTok: 0, searchTok: 0,
@@ -124,11 +124,11 @@ async function playIndex(i) {
   const token = ++P.token;
   S.index = i; P.started = false; P.lastSec = -1;
   renderTrack(t, token);
-  renderStrip(); markCurrent();
+  markCurrent();
   try {
     let src;
     if (t.source === 'local') src = { url: t.url, kind: 'file' };
-    else if (t.source === 'jf') src = await api.jelly.stream(t);
+    else if (t.source === 'gh') src = {url:await api.community.stream(t.id),kind:'file'};
     else src = await resolveYm(t);
     if (token !== P.token) return;
     if (t._via === 'sc') $('#badge').textContent = (S.mode === 'wave' ? 'Моя волна · ' : '') + 'SoundCloud (замена)';
@@ -152,7 +152,7 @@ function setQueue(tracks, start = 0) {
 function enqueue(t) {
   if (!S.queue.length) { setQueue([t], 0); return; }
   S.queue.splice(S.index + 1, 0, t);
-  renderStrip();
+
   toast('Следующим в очереди: ' + t.title);
 }
 
@@ -239,7 +239,7 @@ function ensureWaveBuffer(force) {
         S.queue.splice(0, drop); S.index -= drop;
         P.back = P.back.map((x) => x - drop).filter((x) => x >= 0);
       }
-      renderStrip();
+
     } catch (e) { /* повторим при следующем треке */ }
     S.wave.p = null;
   })();
@@ -295,7 +295,7 @@ function renderTrack(t, token) {
   $('#tTitle').textContent = t.artist || t.album || '';
   syncTransport();
   if (lyricsOpen) loadLyrics();
-  $('#badge').textContent = S.mode === 'wave' ? 'Моя волна' : (t.source === 'ym' ? 'Яндекс Музыка' : t.source === 'jf' ? 'Jellyfin' : 'Локальный файл');
+  $('#badge').textContent = S.mode === 'wave' ? 'Моя волна' : (t.source === 'ym' ? 'Яндекс Музыка' : t.source === 'gh' ? 'Echo · Релиз' : 'Локальный файл');
   $('#tCur').textContent = '0:00'; $('#tDur').textContent = fmt(t.duration);
   paint($('#seek'), 0);
   $('#btnLike').style.visibility = t.source === 'ym' ? 'visible' : 'hidden';
@@ -311,6 +311,7 @@ async function setCover(t, token) {
   if (token !== P.token) return;
   if (data) img.src = data; else if (t.cover) img.src = t.cover; else img.removeAttribute('src');
   setBg(data);
+  document.body.classList.toggle('withArt',!!data);
   if ('mediaSession' in navigator) {
     navigator.mediaSession.metadata = new MediaMetadata({
       title: t.title, artist: t.artist, album: t.album, artwork: data ? [{ src: data, sizes: '400x400' }] : [],
@@ -342,19 +343,6 @@ function setBg(data) {
     root.setProperty('--c2', c2.join(','));
   };
   im.src = data;
-}
-
-function renderStrip() {
-  const el = $('#strip');
-  const start = Math.max(0, S.index);
-  const items = S.queue.slice(start, start + 4);
-  let h = '';
-  items.forEach((t, k) => {
-    const i = start + k;
-    h += `<button class="scard${i === S.index ? ' cur' : ''}" data-i="${i}">${thumbHtml(t)}<div class="t"><b>${esc(t.title)}</b><span>${esc(t.artist)}</span></div></button>`;
-  });
-  h += `<button class="scard add" id="addCard"><div class="ph">${ic('plus')}</div><span>Добавить</span></button>`;
-  el.innerHTML = h;
 }
 
 function addHistory(t) {
@@ -390,10 +378,7 @@ async function loadLiked() {
 // ---------------------------------------------------------------- аккаунт
 function setUser(u) {
   S.user = u && u.loggedIn ? u : null;
-  const a = $('#avatar');
-  a.innerHTML = S.user ? esc((S.user.name || S.user.login || '?').trim().charAt(0).toUpperCase()) : ic('user');
   syncTransport();
-  a.title = S.user ? S.user.name || S.user.login : 'Войти через Яндекс';
 }
 async function doLogin() {
   toast('Открываю окно входа Яндекса…');
@@ -411,16 +396,17 @@ async function doLogout() {
 }
 
 // ---------------------------------------------------------------- навигация
-const NAVS = {
-  media: [['player', 'music', 'Плеер'], ['wave', 'wave', 'Моя волна'], ['queue', 'queue', 'Очередь'], ['history', 'history', 'История'], ['favorites', 'heart', 'Избранное'], ['settings', 'gear', 'Настройки']],
-  library: [['sources','plus','Источники и импорт'], ['playlists', 'grid', 'Плейлисты'], ['local', 'folder', 'Локальные файлы'], ['favorites', 'heart', 'Избранное'], ['history', 'history', 'История']],
-};
+const sections = [['playlists','Плейлисты'],['favorites','Избранное'],['history','История'],['queue','Очередь']];
 const VIEWS = ['player', 'list', 'grid', 'wave', 'search', 'settings', 'sources'];
-function showView(v) { VIEWS.forEach((n) => { $('#v-' + n).hidden = n !== v; }); S.view = v; syncTransport(); }
-function renderTabs() { document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === S.tab)); }
+function showView(v) { VIEWS.forEach((n) => { $('#v-' + n).hidden = n !== v; }); S.view = v; renderTabs(); syncTransport(); }
+function renderTabs() {
+  for (const b of document.querySelectorAll('.tab')) {
+    b.classList.toggle('active', b.id === 'openPlayer' ? S.view === 'player' :
+      b.dataset.tab === 'media' ? S.view === 'wave' : ['sources','list','grid'].includes(S.view));
+  }
+}
 function renderNav() {
-  $('#nav').innerHTML = NAVS[S.tab].map(([id, icon, title]) =>
-    `<button class="glass nbtn${S.section === id ? ' active' : ''}" data-go="${id}" title="${title}">${ic(icon)}</button>`).join('');
+  $('#nav').innerHTML = sections.map(([id,title]) => '<button class="pill glass" data-go="'+id+'">'+title+'</button>').join('');
 }
 function go(name) {
   if (S.section && S.section !== 'search') S.prevSection = S.section;
@@ -523,7 +509,7 @@ function bindRows(el, getCtx) {
         S.queue.splice(i, 1); if (i < S.index) S.index--;
         const st = $('#v-list').scrollTop, n = L.rendered;
         openQueue(n).then(() => { $('#v-list').scrollTop = st; });
-        renderStrip();
+
       } else if (opts.localView) {
         api.local.remove(t.id).then((lib) => { S.local = lib; openLocal(); });
       }
@@ -559,7 +545,7 @@ const needLogin = (title, what) => openList({
 function openQueue(keep = 0) {
   return openList({
     queueView: true, title: 'Очередь', sub: `${S.queue.length} треков`, empty: 'Очередь пуста. Запустите «Мою волну» или откройте плейлист.',
-    actions: S.queue.length > 1 ? [{ label: 'Очистить', icon: 'x', fn: () => { const c = cur(); S.queue = c ? [c] : []; S.index = c ? 0 : -1; P.back = []; renderStrip(); openQueue(); } }] : [],
+    actions: S.queue.length > 1 ? [{ label: 'Очистить', icon: 'x', fn: () => { const c = cur(); S.queue = c ? [c] : []; S.index = c ? 0 : -1; P.back = []; openQueue(); } }] : [],
   }).then(() => {
     while ((L.rendered <= S.index + 10 || L.rendered < keep) && L.rendered < L.items.length) renderMore();
     if (!keep && S.index > 0) { const r = rowsEl.children[S.index]; if (r) r.scrollIntoView({ block: 'center' }); }
@@ -645,7 +631,7 @@ async function openWave() {
   $('#recent').innerHTML = S.history.length ? '<h4>Недавно слушали</h4><div class="recent-grid">' +
     S.history.slice(0, 6).map((t,i) => `<button data-recent="${i}">${thumbHtml(t)}<b>${esc(t.artist || t.title)}</b><span>${esc(t.title)}</span></button>`).join('') + '</div>' : '';
   const box = $('#stations');
-  if (!S.user) { box.innerHTML = '<div class="empty">Подключите Яндекс для персональной волны или выберите другой источник.</div>'; return; }
+  if (!S.user) { box.innerHTML = ''; return; }
   if (!S.stations) {
     box.innerHTML = '<div class="empty">Загрузка станций…</div>';
     try { S.stations = await api.ym('stations'); } catch { S.stations = []; }
@@ -748,7 +734,7 @@ function openSettings() {
       <div class="set-row"><div>Качество потока<small>Для Яндекс Музыки</small></div>
       <div class="seg"><button data-q="high" class="${S.settings.quality === 'high' ? 'on' : ''}">Высокое</button><button data-q="low" class="${S.settings.quality === 'low' ? 'on' : ''}">Экономное</button></div></div></div>
     <div class="set-group"><h4>Внешний вид и ресурсы</h4>
-      ${sw('dynbg', 'Динамический фон по обложке', 'Цвета берутся из обложки; без анимации')}
+
       ${sw('scFallback', 'Недоступные в Яндексе треки — через SoundCloud', 'Трек ищется по названию и исполнителю; играют только полные версии')}
       </div>
     <div class="set-group"><h4>SoundCloud</h4>
@@ -783,17 +769,8 @@ $('#btnRepeat').addEventListener('click', toggleRepeat);
 $('#btnMute').addEventListener('click', toggleMute);
 $('#btnLike').addEventListener('click', () => { const t = cur(); if (t && t.source === 'ym') toggleLike(t); });
 $('#btnSearch').addEventListener('click', () => (S.section === 'search' ? closeSearch() : openSearch()));
-document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
+document.querySelectorAll('[data-tab]').forEach((b) => b.addEventListener('click', () => setTab(b.dataset.tab)));
 $('#nav').addEventListener('click', (e) => { const b = e.target.closest('[data-go]'); if (b) go(b.dataset.go); });
-$('#strip').addEventListener('click', async (e) => {
-  if (e.target.closest('#addCard')) {
-    const fresh = await addLocal('files');
-    if (!fresh.length) return;
-    if (!cur()) setQueue(fresh, 0); else { S.queue.push(...fresh); renderStrip(); }
-    return;
-  }
-  const c = e.target.closest('[data-i]'); if (c) playIndex(+c.dataset.i);
-});
 slider($('#seek'),
   (f) => { P.seekDrag = true; paint($('#seek'), f); $('#tCur').textContent = fmt(f * dur()); },
   (f) => { P.seekDrag = false; if (dur()) audio.currentTime = f * dur(); });
@@ -801,15 +778,15 @@ slider($('#vol'), (f) => setVolume(f));
 
 // меню аккаунта
 const menu = $('#menu');
-$('#avatar').addEventListener('click', (e) => {
-  e.stopPropagation();
-  if (!S.user) { doLogin(); return; }
-  menu.innerHTML = `<div class="nm">${esc(S.user.name || S.user.login)}</div><div class="lg">${esc(S.user.login || '')}</div><button id="mLogout">Выйти из аккаунта</button>`;
-  menu.hidden = !menu.hidden;
-});
-menu.addEventListener('click', (e) => { if (e.target.id === 'mLogout') { menu.hidden = true; doLogout(); } });
-document.addEventListener('click', () => { menu.hidden = true; });
-
+$('#more').onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
+$('#openPlayer').onclick = () => go('player');
+$('#openQueue').onclick = () => go('queue');
+$('#modes').append($('#btnShuffle'),$('#btnRepeat'));
+$('#shelf').onclick = e => {
+  const section = e.target.closest('[data-section]')?.dataset.section;
+  if (section) go(section);
+};
+document.addEventListener('click', e => { if (!menu.contains(e.target)) menu.hidden = true; });
 // ---------------------------------------------------------------- горячие клавиши
 let selIdx = -1;
 function moveSel(d) {
@@ -828,6 +805,7 @@ function activateSel() {
 const SECTION_KEYS = { 1: 'player', 2: 'wave', 3: 'queue', 4: 'history', 5: 'favorites', 6: 'settings' };
 
 document.addEventListener('keydown', (e) => {
+  if ($('#drawer').open) return;
   const typing = ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName);
   if (e.key === 'Escape') {
     if (!menu.hidden) { menu.hidden = true; return; }
@@ -914,6 +892,7 @@ function syncTransport() {
   const t = cur(), wave = !!t && S.mode === 'wave', playing = !audio.paused;
   document.body.classList.toggle('playing', playing);
   document.body.classList.toggle('home', S.view === 'wave');
+  document.body.classList.toggle('nowPlaying', S.view === 'player');
   $('#wavePrev').disabled = $('#waveNext').disabled = !wave;
   $('#waveGo').innerHTML = ic(wave && playing ? 'pause' : 'play');
   $('#waveTrack').textContent = t ? [t.title, t.artist].filter(Boolean).join(' — ') : S.user ? 'Слушать персональную волну' : 'Войти в Яндекс Музыку';
@@ -999,38 +978,11 @@ function openSources() {
   $('#ymLogin').textContent = S.user ? 'Выйти · ' + S.user.name : 'Войти через Яндекс';
   renderMixes();
 }
-$('#connect').onclick = () => setTab('library');
+
 $('#myFiles').onclick = () => go('local');
 $('#ymLogin').onclick = async () => {
   if (S.user) await doLogout(); else await doLogin();
   if (S.view === 'sources') openSources();
-};
-$('#server').value = load('echo.server','');
-$('#serverLogin').onsubmit = async e => {
-  e.preventDefault();
-  const button = $('#serverLogin button');
-  button.disabled = true;
-  try {
-    await api.jelly.login($('#server').value, $('#login').value, $('#password').value);
-    save('echo.server', $('#server').value);
-    $('#serverLogin').hidden = true;
-    $('#serverSearch').hidden = false;
-  } catch (error) { toast(errMsg(error)); }
-  finally { $('#password').value = ''; button.disabled = false; }
-};
-$('#serverSearch').onsubmit = async e => {
-  e.preventDefault();
-  const nav = S.navTok;
-  try {
-    const tracks = await api.jelly.songs($('#serverQuery').value);
-    if (nav === S.navTok) openList({ title:'Jellyfin', tracks, actions: playActions() });
-  } catch (error) { toast(errMsg(error)); }
-};
-$('#disconnect').onclick = () => {
-  if (cur()?.source === 'jf') { audio.pause(); audio.removeAttribute('src'); audio.load(); }
-  api.jelly.logout();
-  $('#serverLogin').hidden = false;
-  $('#serverSearch').hidden = true;
 };
 $('#mixFile').onchange = async e => {
   const file = e.target.files[0];
@@ -1075,9 +1027,10 @@ $('#mixes').onclick = e => {
 
 // ---------------------------------------------------------------- старт
 (async function init() {
+  localStorage.removeItem('echo.server');
   const plat = { win32: 'win', darwin: 'darwin', linux: 'linux' }[api.platform] || 'linux';
   document.body.classList.add('plat-' + plat);
-  applySettings(); updateModeButtons(); renderTabs(); renderStrip();
+  applySettings(); updateModeButtons(); renderTabs();
   go('wave');
   try { S.sc = await api.sc('status'); } catch { S.sc = null; }
   try { S.local = await api.local.list(); } catch { S.local = []; }

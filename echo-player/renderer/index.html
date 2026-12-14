@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: file: https:; media-src 'self' file: blob: https: data:; connect-src https:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: file: https:; media-src 'self' file: blob: https: data:; connect-src https:;">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Echo Player</title>
 <link rel="stylesheet" href="style.css">
@@ -34,22 +34,23 @@
   <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
 </svg>
 
-<div id="bg"></div>
+<div id="bg"><img id="wall" hidden alt=""></div>
 
 <header id="top">
   <nav class="tabs">
     <strong class="brand"><svg class="ic"><use href="#i-wave"/></svg>ECHO</strong>
-    <button class="tab active" data-tab="media">Медиа</button>
-    <button class="tab" data-tab="library">Библиотека</button>
+    <button class="tab active" data-tab="media">Главная</button>
+    <button id="openPlayer" class="tab">Плеер</button>
+    <button id="connect" class="tab" data-tab="library">Библиотека</button>
   </nav>
   <div class="top-right">
-    <button id="connect" class="pill glass">Источники и импорт</button>
+
     <button id="btnSearch" class="plain" title="Поиск (Ctrl+F)"><svg class="ic"><use href="#i-search"/></svg></button>
     <button id="avatar" class="avatar" title="Аккаунт"><svg class="ic"><use href="#i-user"/></svg></button>
   </div>
 </header>
 
-<nav id="nav" class="nav"></nav>
+
 
 <main id="content">
   <!-- Плеер -->
@@ -83,16 +84,11 @@
       </div>
     </div>
     <div class="extras">
+      <button class="pill" id="openQueue">Очередь</button>
       <button id="lyricsToggle" class="pill glass" title="Поиск по названию, альбому и исполнителю в LRCLIB">Текст</button>
-      <select id="sleep" class="pill glass" aria-label="Таймер сна">
-        <option value="0">Таймер сна</option><option value="15">15 мин</option><option value="30">30 мин</option><option value="45">45 мин</option><option value="60">60 мин</option>
-      </select>
+      <button class="pill" id="more" title="Ещё">•••</button>
     </div>
     <div id="lyrics" hidden></div>
-    <div class="strip-wrap">
-      <div class="strip-label">Очередь</div>
-      <div id="strip" class="strip"></div>
-    </div>
   </section>
 
   <!-- Универсальный список -->
@@ -124,6 +120,12 @@
       <div class="wave-status"><button id="waveTrack">Войти в Яндекс Музыку</button><button id="waveLike" title="Нравится" hidden></button></div>
     </div>
     <div id="recent"></div>
+    <div id="shelf">
+      <button data-section="favorites"><span>Избранное</span><i></i></button>
+      <button data-section="playlists"><span>Плейлисты</span><i></i></button>
+      <button data-section="local"><span>Мои файлы</span><i></i></button>
+      <button id="people"><span>Люди в Echo</span><i></i></button>
+    </div>
     <div id="stations"></div>
   </section>
 
@@ -136,24 +138,25 @@
   <!-- Настройки -->
   <section id="v-settings" class="view" hidden></section>
   <section class="view" id="v-sources" hidden>
-    <h3>Источники и импорт</h3>
+    <nav id="nav" class="nav"></nav>
+    <h3>Сервисы и импорт</h3>
     <div class="sources">
       <div>
         <div class="glass panel"><h4>Яндекс Музыка</h4><button class="pill glass" id="ymLogin"></button></div>
-        <div class="glass panel"><h4>Jellyfin</h4>
-          <form id="serverLogin">
-            <input required type="url" placeholder="https://music.example.com" id="server">
-            <input required placeholder="Имя пользователя" id="login">
-            <input required type="password" placeholder="Пароль" id="password">
-            <small>Подключайтесь только к своему серверу. Вход действует до закрытия Echo.</small>
-            <button class="pill glass">Войти</button>
+        <div class="glass panel"><h4>Spotify Connect</h4>
+          <form id="spotifyLogin">
+            <input id="client" placeholder="Spotify Client ID" required>
+            <small>Укажите в Spotify Developer адрес возврата<br><code>http://127.0.0.1:43853/callback</code></small>
+            <button class="pill glass">Войти в Spotify</button>
           </form>
-          <form id="serverSearch" hidden>
-            <input placeholder="Исполнитель или трек" id="serverQuery">
-            <small>До 200 треков за поиск</small>
-            <button class="pill glass">Открыть треки</button>
-            <button class="pill" type="button" id="disconnect">Выйти</button>
-          </form>
+          <div id="spot" hidden></div>
+        </div>
+        <div class="glass panel"><h4>Веб-плееры</h4>
+          <small>Вход и прослушивание в браузере</small>
+          <button class="pill glass" data-link="apple">Apple Music</button>
+          <button class="pill glass" data-link="youtube">YouTube Music</button>
+          <button class="pill glass" data-link="soundcloud">SoundCloud</button>
+          <button class="pill glass" data-link="spotify">Spotify</button>
         </div>
         <button class="pill glass" id="myFiles">Локальные файлы</button>
       </div>
@@ -181,10 +184,23 @@
 </div>
 
 <div id="toast"></div>
-<div id="menu" class="menu glass" hidden></div>
+<div id="menu" class="menu glass" hidden>
+  <button id="look">Оформление</button>
+  <button id="pin">Закрепить в профиле</button>
+  <div id="modes"></div>
+      <select id="sleep" class="pill glass" aria-label="Таймер сна">
+        <option value="0">Таймер сна</option><option value="15">15 мин</option><option value="30">30 мин</option><option value="45">45 мин</option><option value="60">60 мин</option>
+      </select>
+</div>
+<dialog id="drawer" class="panel">
+  <div class="drawerTitle"><button id="return" title="Назад">←</button><h4 id="sheetTitle"></h4><button id="closeSheet" title="Закрыть">×</button></div>
+  <div id="sheet"></div>
+  <p id="notice" role="status"></p>
+</dialog>
 <audio id="audio" preload="auto"></audio>
 
 <script src="transfer.js"></script>
 <script src="app.js"></script>
+<script src="studio.js"></script>
 </body>
 </html>

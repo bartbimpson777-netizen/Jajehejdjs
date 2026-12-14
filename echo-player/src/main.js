@@ -83,23 +83,24 @@ async function authStatus() {
 }
 
 function setupIpc() {
-  let server;
-  ipcMain.handle('jf:login', async (_, address, login, password) => {
-    const Jellyfin = require('./jellyfin');
-    const client = new Jellyfin(address);
-    await client.login(login, password);
-    server = client;
-  });
-  ipcMain.handle('jf:logout', async () => {
-    const old = server;
-    server = null;
-    await old?.request('Sessions/Logout', {}).catch(() => {});
-  });
-  ipcMain.handle('jf:songs', (_, query) => server.songs(query));
-  ipcMain.handle('jf:stream', (_, track) => {
-    if (!server) throw new Error('Войдите в Jellyfin');
-    return server.stream(track);
-  });
+  const {shell} = require('electron');
+  const {Community,stream} = require('./community');
+  const Spotify = require('./spotify');
+  const community = new Community(), spotify = new Spotify();
+  const links = new Map(Object.entries({
+    github:'https://github.com/new?name=echo-music', access:'https://github.com/settings/personal-access-tokens/new',
+    spotify:'https://open.spotify.com/', apple:'https://music.apple.com/',
+    soundcloud:'https://soundcloud.com/you/likes', youtube:'https://music.youtube.com/library',
+  }));
+  ipcMain.handle('service:open', (_,name) => links.has(name) && shell.openExternal(links.get(name)));
+  ipcMain.handle('community:login', (_,key) => community.login(key));
+  ipcMain.handle('community:logout', () => community.logout());
+  ipcMain.handle('community:read', (_,login) => community.read(login));
+  ipcMain.handle('community:publish', (_,profile,audio) => community.publish(profile,audio));
+  ipcMain.handle('community:stream', (_,id) => stream(id));
+  ipcMain.handle('spotify:login', (_,id) => spotify.login(id,url => shell.openExternal(url)));
+  ipcMain.handle('spotify:logout', () => spotify.logout());
+  ipcMain.handle('spotify:play', (_,uri) => spotify.play(uri));
   ipcMain.handle('deezer', async (_, id, index) => {
     if (!/^\d+$/.test(id) || !Number.isInteger(index)) throw new Error('Неверная ссылка');
     const r = await net.fetch('https://api.deezer.com/playlist/' + id + '/tracks?limit=100&index=' + index, { signal: AbortSignal.timeout(15000) });
