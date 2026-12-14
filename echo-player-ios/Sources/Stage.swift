@@ -87,6 +87,7 @@ struct LyricLine {
 struct Lyrics: View {
     @EnvironmentObject var p: Player
     @Environment(\.accessibilityReduceMotion) private var reduce
+    @EnvironmentObject var look: Look
     @State private var lines = [LyricLine]()
     @State private var message = ""
     private var active: Int { lines.lastIndex { $0.time <= p.position } ?? -1 }
@@ -107,7 +108,7 @@ struct Lyrics: View {
                 }.padding(.vertical, 70)
             }
             .onChange(of: active) { i in
-                withAnimation(reduce ? nil : .easeInOut(duration: 0.38)) { proxy.scrollTo(i, anchor: .center) }
+                withAnimation(reduce || !look.motion ? nil : .easeInOut(duration: 0.38)) { proxy.scrollTo(i, anchor: .center) }
             }
         }
         .mask(LinearGradient(colors: [.clear,.black,.black,.black,.clear], startPoint: .top, endPoint: .bottom))

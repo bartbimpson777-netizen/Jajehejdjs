@@ -249,6 +249,7 @@ final class Player: ObservableObject {
         finalize(ended: false)
         token += 1
         let tok = token
+        if MPMediaLibrary.authorizationStatus() == .authorized { MPMusicPlayerController.applicationMusicPlayer.pause() }
         player.pause()
         player.replaceCurrentItem(with: nil)
         index = i; started = false; position = 0; viaSC = false

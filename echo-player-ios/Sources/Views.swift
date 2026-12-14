@@ -47,7 +47,7 @@ struct RootView: View {
         ZStack {
             Color.black.ignoresSafeArea()
             TabView(selection: $p.tab) {
-                WaveView().tabItem { Label("Главная", systemImage: "house.fill") }.tag(1)
+                NavigationStack { WaveView().toolbar(.hidden,for:.navigationBar) }.tabItem { Label("Главная", systemImage: "house.fill") }.tag(1)
                 SearchView().tabItem { Label("Поиск", systemImage: "magnifyingglass") }.tag(2)
                 LibraryView().tabItem { Label("Музыка", systemImage: "music.note.list") }.tag(3)
                 ProfileView().tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
@@ -168,7 +168,7 @@ struct NowPlayingView: View {
                     if look.artwork { coverView(cover)
                         .id(p.current?.id)
                         .scaleEffect(p.isPlaying ? 1 : 0.91)
-                        .animation(reduce ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: p.isPlaying)
+                        .animation(reduce || !look.motion ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: p.isPlaying)
                         .gesture(DragGesture(minimumDistance: 50).onEnded { v in
                             if v.translation.width < -50 { p.next() }
                             if v.translation.width > 50 { p.prev() }
@@ -179,7 +179,7 @@ struct NowPlayingView: View {
                 seekBar
                 controls
                 HStack {
-                    Button { withAnimation(reduce ? nil : .easeInOut) { lyrics.toggle() } } label: {
+                    Button { withAnimation(reduce || !look.motion ? nil : .easeInOut) { lyrics.toggle() } } label: {
                         Label(lyrics ? "Обложка" : "Текст", systemImage: lyrics ? "photo" : "quote.bubble")
                     }
                     Spacer()
@@ -204,7 +204,7 @@ struct NowPlayingView: View {
                 Image(uiImage: img).resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color(white: 0.12)
+                    LinearGradient(colors:[Color(hex:look.first),Color(hex:look.second)],startPoint:.topLeading,endPoint:.bottomTrailing)
                     Image(systemName: "waveform").font(.system(size: 74)).foregroundColor(.white.opacity(0.3))
                 }
             }
@@ -230,10 +230,13 @@ struct NowPlayingView: View {
             }
             Spacer()
             if let t = p.current, !t.independent {
-                Button { Task { await p.toggleLike(t) } } label: {
+                Button {
+                    if p.user == nil { p.fullPlayer = false; p.showLogin = true }
+                    else { Task { await p.toggleLike(t) } }
+                } label: {
                     Image(systemName: p.liked.contains(t.id) ? "heart.fill" : "heart")
                         .font(.system(size: 22))
-                        .foregroundColor(p.liked.contains(t.id) ? Color(red: 1, green: 0.35, blue: 0.48) : .white)
+                        .foregroundColor(p.liked.contains(t.id) ? Color(hex:look.accent) : .white)
                         .padding(.top, 18)
                 }
             }
@@ -354,6 +357,7 @@ final class TrackListModel: ObservableObject {
 }
 
 struct TrackRow: View {
+    @EnvironmentObject var community: Community
     @EnvironmentObject var p: Player
     var track: Track
 
@@ -372,6 +376,10 @@ struct TrackRow: View {
         .opacity(p.canPlay(track) ? 1 : 0.4)
         .contentShape(Rectangle())
         .contextMenu {
+            Button {
+                community.profile.favorite = EchoSong(id:track.id,title:track.title,artist:track.artist)
+                p.toast("Закреплено в профиле")
+            } label: { Label("Закрепить в профиле",systemImage:"pin") }
             Button { p.enqueueNext(track) } label: { Label("Играть следующим", systemImage: "text.insert") }
             if !track.independent { Button { Task { await p.toggleLike(track) } } label: {
                 Label(p.liked.contains(track.id) ? "Убрать из избранного" : "В избранное", systemImage: "heart")
@@ -551,12 +559,12 @@ struct WaveView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Image(systemName: "waveform").font(.title2)
+                    Image(systemName: "waveform").font(.title2).foregroundColor(Color(hex:look.accent))
                     Text("ECHO").font(.headline).tracking(4)
                     Spacer()
                     Button { p.tab = 4 } label: { Avatar(profile:c.profile,size:36) }
                 }
-                WaveStage().buttonStyle(.plain)
+                if look.wave { WaveStage().buttonStyle(.plain) }
                 if !p.mixes.isEmpty {
                     Text("Ваши подборки").font(.title2.bold())
                     ScrollView(.horizontal,showsIndicators:false) {
@@ -572,7 +580,7 @@ struct WaveView: View {
                         }
                     }
                 }
-                if !p.history.isEmpty {
+                if look.recent && !p.history.isEmpty {
                     Text("Недавно слушали").font(.title2.bold())
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 14) {
@@ -588,11 +596,7 @@ struct WaveView: View {
                         }
                     }
                 }
-                if p.user == nil {
-                    Button { p.tab = 3 } label: {
-                        Label("Моя библиотека и импорт", systemImage: "music.note.list").frame(maxWidth: .infinity).padding()
-                    }
-                }
+                if look.collections { HomeCollections() }
                 let groups = Dictionary(grouping: p.stations.filter { $0.id != YandexAPI.waveID }, by: { $0.type })
                 ForEach(groups.keys.sorted(), id: \.self) { type in
                     Text(typeNames[type] ?? type).font(.headline).padding(.top, 4)
@@ -608,7 +612,9 @@ struct WaveView: View {
                     }
                 }
             }.padding(18).buttonStyle(.plain)
-        }.task(id: p.user?.uid) { await p.loadStations() }
+        }
+        .safeAreaInset(edge:.bottom) { if !look.wave { MiniPlayer() } }
+        .task(id: p.user?.uid) { await p.loadStations() }
     }
 }
 

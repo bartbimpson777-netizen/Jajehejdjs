@@ -32,6 +32,9 @@ func localFile(_ result: Result<URL,Error>, maxBytes: Int = 15000000) throws -> 
 }
 
 @MainActor final class Look: ObservableObject {
+    @AppStorage("homeWave") var wave = true
+    @AppStorage("homeRecent") var recent = true
+    @AppStorage("homeCollections") var collections = true
     @AppStorage("highlight") var accent = "#FF997B"
     @AppStorage("fadeA") var first = "#9849BA"
     @AppStorage("fadeB") var second = "#E53E56"
@@ -45,7 +48,10 @@ func localFile(_ result: Result<URL,Error>, maxBytes: Int = 15000000) throws -> 
     @AppStorage("echoScale") var scale = 1.0
     @AppStorage("echoFont") var rounded = false
     static let wallpaper = FileManager.default.urls(for:.documentDirectory,in:.userDomainMask)[0].appendingPathComponent("background")
-    @Published var image = try? Data(contentsOf: Look.wallpaper)
+    @Published var image = try? Data(contentsOf: Look.wallpaper) {
+        didSet { imageVersion = UUID() }
+    }
+    private(set) var imageVersion = UUID()
     let palettes = [["#9849BA","#E53E56","#FF997B"],["#2654E7","#009581","#79FFE3"],["#7253FF","#210854","#DEB5FF"],["#FD5F27","#841E6D","#FFDB60"],["#111111","#000000","#FFFFFF"]]
     func preset(_ colors: [String]) {
         automatic = false
@@ -84,7 +90,7 @@ struct Aurora: View {
                     .animation(move ? .easeInOut(duration:look.speed).repeatForever(autoreverses:true) : nil,value:drift)
                 if let data = look.image {
                     if move && data.starts(with:[71,73,70,56]) {
-                        MovingImage(data:data).id(data.count).frame(width:w,height:h).blur(radius:look.blur)
+                        MovingImage(data:data).id(look.imageVersion).frame(width:w,height:h).blur(radius:look.blur)
                     } else if let image = UIImage(data:data) {
                         Image(uiImage:image).resizable().scaledToFill().frame(width:w,height:h).blur(radius:look.blur)
                     }
@@ -131,6 +137,11 @@ struct AppearanceView: View {
                 slider("Затемнение",$look.dim,0.15...0.9)
                 Toggle("Анимация",isOn:$look.motion)
                 if look.motion { slider("Период перелива",$look.speed,3...20) }
+            }
+            Section("Главная") {
+                Toggle("Моя волна",isOn:$look.wave).disabled(!look.collections)
+                Toggle("Недавно слушали",isOn:$look.recent)
+                Toggle("Подборки и сервисы",isOn:$look.collections).disabled(!look.wave)
             }
             Section("Плеер") {
                 Toggle("Показывать обложку",isOn:$look.artwork)
