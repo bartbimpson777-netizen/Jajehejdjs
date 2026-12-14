@@ -14,12 +14,13 @@ struct OrbitLines: View {
                     let n = Double(i)
                     layer.translateBy(x:center.x,y:center.y)
                     layer.rotate(by:.radians(n*0.105 + time*0.82))
-                    let x = min(size.width*0.4,126), y = x*(0.32 + 0.12*sin(n*0.35+time*2.4))
+                    let x: CGFloat = min(size.width*0.4,126)
+                    let y: CGFloat = x * CGFloat(0.32 + 0.12*sin(n*0.35+time*2.4))
                     let rect = CGRect(x:-x,y:-y,width:2*x,height:2*y)
                     layer.stroke(Path(ellipseIn:rect),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:-x,y:0),endPoint:CGPoint(x:x,y:0)),lineWidth:1.35)
                     if i % 5 == 0 {
                         let angle = time*2.8+n
-                        let dot = CGRect(x:cos(angle)*x-3,y:sin(angle)*y-3,width:6,height:6)
+                        let dot = CGRect(x:CGFloat(cos(angle))*x-3,y:CGFloat(sin(angle))*y-3,width:6,height:6)
                         layer.fill(Path(ellipseIn:dot),with:.color(.white))
                     }
                 }

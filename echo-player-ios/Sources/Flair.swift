@@ -25,9 +25,9 @@ struct Flair: View {
                 Canvas { ctx,size in
                     for i in 0..<34 {
                         let n = Double(i)
-                        let x = (n*0.618).truncatingRemainder(dividingBy:1)*size.width
-                        let y = (n*0.37 + t*0.035).truncatingRemainder(dividingBy:1)*size.height
-                        let r = 1.7+sin(t*1.3+n)
+                        let x = CGFloat((n*0.618).truncatingRemainder(dividingBy:1))*size.width
+                        let y = CGFloat((n*0.37 + t*0.035).truncatingRemainder(dividingBy:1))*size.height
+                        let r = CGFloat(1.7+sin(t*1.3+n))
                         ctx.fill(Path(ellipseIn:CGRect(x:x,y:y,width:r,height:r)),with:.color(.white.opacity(0.86)))
                     }
                 }
