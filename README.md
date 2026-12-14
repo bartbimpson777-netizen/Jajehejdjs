@@ -33,7 +33,7 @@ Rust и WebAssembly отвечают за поиск пути, коллизии,
 
 ## Воспроизводимая сборка
 
-Нужны Node.js 22 или 24, npm, Rust 1.86 и Python 3 для тестового сервера.
+Нужны Node.js 22 или 24, npm и Rust 1.86.
 
 ```sh
 rustup toolchain install 1.86.0 --profile minimal --target wasm32-unknown-unknown
@@ -51,6 +51,6 @@ RIFT_WEBKIT=1 npm run e2e
 
 В macOS установите Xcode и XcodeGen. При наличии `dist` выполните `xcodegen generate`, откройте `RiftFront.xcodeproj`, выберите свою команду в Signing & Capabilities, при необходимости замените идентификатор приложения уникальным и запустите на подключённом iPhone с iOS 16 или новее.
 
-Файл `.github/workflows/build.yml` запускается при push или вручную через Actions. Сначала Linux собирает веб-версию и проводит тесты. Затем macOS генерирует проект и компилирует приложение для физического устройства. Артефакты называются `RiftFront-Web` и `RiftFront-iPhone-unsigned`. Неподписанный IPA требует подписи и профиля Apple перед установкой. Секреты и сертификаты в проект не включены. Публикация в App Store не настроена.
+Файл `.github/workflows/build.yml` запускается при push или вручную через Actions. Сначала Linux собирает веб-версию и проводит тесты. Затем macOS генерирует проект и компилирует приложение для физического устройства. Одновременно в контейнере Playwright запускаются тесты интерфейса в Chromium и WebKit на том же веб-артефакте. Артефакты называются `RiftFront-Web` и `RiftFront-iPhone-unsigned`. Неподписанный IPA требует подписи и профиля Apple перед установкой. Секреты и сертификаты в проект не включены. Публикация в App Store не настроена.
 
 Лицензии Three.js и Oswald включены в `dist/credits.txt`.
