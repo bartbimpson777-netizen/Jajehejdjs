@@ -1,0 +1,21 @@
+{
+  "name": "rift",
+  "version": "1.0.0",
+  "description": "",
+  "scripts": {
+    "test": "cargo test && npm run build && node --test tests/*.test.js",
+    "build": "cargo build --target wasm32-unknown-unknown --release && node build.mjs",
+    "e2e": "playwright test tests/play.spec.js --workers=1"
+  },
+  "keywords": [],
+  "author": "",
+  "type": "module",
+  "dependencies": {
+    "esbuild": "^0.25.12",
+    "three": "^0.175.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.1",
+    "prettier": "^3.6.2"
+  }
+}

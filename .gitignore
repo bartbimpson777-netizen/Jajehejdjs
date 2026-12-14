@@ -1,0 +1,7 @@
+node_modules/
+target/
+dist/
+test-results/
+build/
+*.xcodeproj/
+*.DS_Store
