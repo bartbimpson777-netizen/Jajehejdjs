@@ -101,6 +101,12 @@ final class Player: ObservableObject {
     let api = YandexAPI.shared
     let sc = SoundCloudAPI.shared
 
+    @Published var playbackSpeed:Float = 1 {
+        didSet {
+            player.defaultRate = playbackSpeed
+            if isPlaying { player.rate = playbackSpeed }
+        }
+    }
     private let player = AVPlayer()
     private var bag = Set<AnyCancellable>()
     private var itemObs: AnyCancellable?

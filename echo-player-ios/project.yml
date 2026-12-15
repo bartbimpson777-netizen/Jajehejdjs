@@ -6,14 +6,17 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.4.0"
-    CURRENT_PROJECT_VERSION: "5"
+    MARKETING_VERSION: "0.5.0"
+    CURRENT_PROJECT_VERSION: "6"
 targets:
   EchoPlayer:
     type: application
     platform: iOS
     sources:
       - Sources
+      - path: ../echo-player/renderer/hub
+        type: folder
+        buildPhase: resources
     info:
       path: Sources/Info.plist
       properties:
@@ -35,4 +38,5 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: local.echoplayer.app
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"

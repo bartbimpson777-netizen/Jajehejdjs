@@ -6,6 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Echo Player</title>
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="hub/hub.css">
 </head>
 <body>
 
@@ -38,7 +39,7 @@
 
 <header id="top">
   <nav class="tabs">
-    <strong class="brand"><svg class="ic"><use href="#i-wave"/></svg>ECHO</strong>
+    <strong class="brand"><img src="brand.png" width="38" height="38" alt="">ECHO</strong>
     <button class="tab active" data-tab="media">Главная</button>
     <button id="friendsTab" class="tab">Друзья</button>
     <button id="connect" class="tab" data-tab="library">Библиотека</button>
@@ -87,7 +88,7 @@
     <div class="extras">
       <button class="pill" id="openQueue">Очередь</button>
       <button id="lyricsToggle" class="pill glass" title="Поиск по названию, альбому и исполнителю в LRCLIB">Текст</button>
-      <button class="pill" id="more" title="Настройки">Настройки</button>
+      <button class="pill" id="focusMode">Скрыть кнопки</button><button class="pill" id="speedMode">1×</button><button class="pill" id="more" title="Настройки">Настройки</button>
     </div>
     <div id="lyrics" hidden></div>
   </section>
@@ -120,19 +121,19 @@
       <div>
         <select id="stations" aria-label="Настройки Орбиты"></select>
         <h3>Орбита</h3>
-        <button id="waveGo" aria-label="Слушать Орбиту"><svg class="ic"><use href="#i-play"/></svg></button>
+        <div class="orbitStrip"><button id="orbitBack" aria-label="Назад"><svg class="ic"><use href="#i-prev"/></svg></button><button id="waveGo" aria-label="Слушать Орбиту"><svg class="ic"><use href="#i-play"/></svg></button><button id="orbitNext" aria-label="Далее"><svg class="ic"><use href="#i-next"/></svg></button></div>
       </div>
     </div>
     <div id="shelf">
       <button data-section="favorites"><span>Избранное</span><i></i></button>
       <button data-section="playlists"><span>Плейлисты</span><i></i></button>
       <button data-section="local"><span>Мои файлы</span><i></i></button>
-      <button id="people"><span>Люди в Echo</span><i></i></button>
+      <button id="people"><span>Релизы Echo</span><i></i></button>
     </div>
 
   </section>
 
-  <section id="v-friends" class="view" hidden></section>
+  <section id="v-friends" class="view" hidden><div id="echoHub"></div></section>
   <!-- Поиск -->
   <section id="v-search" class="view" hidden>
     <h3>Поиск</h3>
@@ -145,25 +146,12 @@
   <section id="v-settings" class="view" hidden></section>
   <section class="view" id="v-sources" hidden>
     <nav id="nav" class="nav"></nav>
-    <h3>Сервисы и импорт</h3>
+    <h3>Моя музыка</h3>
     <div class="sources">
       <div>
+        <div class="panel glass"><h4>Плейлисты</h4><button id="createMix" class="pill">＋ Создать</button><div id="mixes"></div></div>
         <div class="glass panel"><h4>Яндекс Музыка</h4><button class="pill glass" id="ymLogin"></button></div>
-        <div class="glass panel"><h4>Spotify Connect</h4>
-          <form id="spotifyLogin">
-            <input id="client" placeholder="Spotify Client ID" required>
-            <small>Укажите в Spotify Developer адрес возврата<br><code>http://127.0.0.1:43853/callback</code></small>
-            <button class="pill glass">Войти в Spotify</button>
-          </form>
-          <div id="spot" hidden></div>
-        </div>
-        <div class="glass panel"><h4>Веб-плееры</h4>
-          <small>Вход и прослушивание в браузере</small>
-          <button class="pill glass" data-link="apple">Apple Music</button>
-          <button class="pill glass" data-link="youtube">YouTube Music</button>
-          <button class="pill glass" data-link="soundcloud">SoundCloud</button>
-          <button class="pill glass" data-link="spotify">Spotify</button>
-        </div>
+        <button id="providers" class="pill glass">Spotify и YouTube Music</button>
         <button class="pill glass" id="myFiles">Локальные файлы</button>
       </div>
       <div>
@@ -177,7 +165,7 @@
           <button type="button" class="pill" id="cancel" hidden>Отменить</button>
           <small id="progress" role="status"></small>
         </form>
-        <div id="mixes"></div>
+
       </div>
     </div>
   </section>
@@ -192,12 +180,13 @@
 <div id="toast"></div>
 <div id="menu" class="menu glass" hidden>
   <button id="look">Оформление</button>
+  <button id="addMix">В плейлист</button>
   <button id="pin">Закрепить в профиле</button>
-  <div id="modes"></div>
       <select id="sleep" class="pill glass" aria-label="Таймер сна">
         <option value="0">Таймер сна</option><option value="15">15 мин</option><option value="30">30 мин</option><option value="45">45 мин</option><option value="60">60 мин</option>
       </select>
 </div>
+<dialog id="welcome"></dialog>
 <dialog id="drawer" class="panel">
   <div class="drawerTitle"><button id="return" title="Назад">←</button><h4 id="sheetTitle"></h4><button id="closeSheet" title="Закрыть">×</button></div>
   <div id="sheet"></div>
@@ -209,6 +198,7 @@
 <script src="ranker.js"></script>
 <script src="discovery.js"></script>
 <script src="app.js"></script>
+<script src="hub/hub.js"></script>
 <script src="studio.js"></script>
 </body>
 </html>

@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'echo-player-ios/**'
+      - 'echo-player/renderer/hub/**'
       - '.github/workflows/echo-player-ios.yml'
 
 jobs:

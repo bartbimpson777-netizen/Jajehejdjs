@@ -128,7 +128,7 @@ async function playIndex(i) {
   try {
     let src;
     if (t.source === 'local') src = { url: t.url, kind: 'file' };
-    else if (t.source === 'gh') src = {url:await api.community.stream(t.id),kind:'file'};
+    else if (t.source === 'echo' && /^echo:[a-f0-9]{64}$/.test(t.id)) src = {url:'https://echo-music-bart.roamingchime16.chatgpt.site/media/'+t.id.slice(5),kind:'file'};
     else src = await resolveYm(t);
     if (token !== P.token) return;
     if (t._via === 'sc') $('#badge').textContent = (S.mode === 'wave' ? 'Орбита · ' : '') + 'SoundCloud (замена)';
@@ -297,7 +297,7 @@ function renderTrack(t, token) {
   $('#tTitle').textContent = t.artist || t.album || '';
   syncTransport();
   if (lyricsOpen) loadLyrics();
-  $('#badge').textContent = S.mode === 'wave' ? 'Орбита' : (t.source === 'ym' ? 'Яндекс Музыка' : t.source === 'gh' ? 'Echo · Релиз' : 'Локальный файл');
+  $('#badge').textContent = S.mode === 'wave' ? 'Орбита' : (t.source === 'ym' ? 'Яндекс Музыка' : t.source === 'echo' ? 'Echo · Релиз' : 'Локальный файл');
   $('#tCur').textContent = '0:00'; $('#tDur').textContent = fmt(t.duration);
   paint($('#seek'), 0);
   $('#btnLike').style.visibility = t.source === 'ym' ? 'visible' : 'hidden';
@@ -312,6 +312,7 @@ async function setCover(t, token) {
   if (t.cover) data = await api.imgData(t.cover);
   if (token !== P.token) return;
   if (data) img.src = data; else if (t.cover) img.src = t.cover; else img.removeAttribute('src');
+  document.documentElement.style.setProperty('--poster',img.src ? 'url("'+img.src.replace(/["\\]/g,'')+'")' : 'url(brand.png)');
   setBg(data);
   document.body.classList.toggle('withArt',!!data);
   if ('mediaSession' in navigator) {
@@ -401,7 +402,7 @@ async function doLogout() {
 // ---------------------------------------------------------------- навигация
 const sections = [['playlists','Плейлисты'],['favorites','Избранное'],['history','История'],['queue','Очередь']];
 const VIEWS = ['player', 'list', 'grid', 'wave', 'search', 'settings', 'sources','friends'];
-function showView(v) { VIEWS.forEach((n) => { $('#v-' + n).hidden = n !== v; }); S.view = v; renderTabs(); syncTransport(); if (v === 'player') lyricLoop(); }
+function showView(v) { document.body.classList.remove('quiet'); if(S.view==='friends' && v!=='friends')window.echoHub?.close(); VIEWS.forEach((n) => { $('#v-' + n).hidden = n !== v; }); S.view = v; renderTabs(); syncTransport(); if (v === 'player') lyricLoop(); }
 function renderTabs() {
   for (const b of document.querySelectorAll('.tab')) {
     b.classList.toggle('active', b.id === 'friendsTab' ? S.view === 'friends' :
@@ -885,7 +886,6 @@ $('#more').onclick = e => { e.stopPropagation(); menu.hidden = !menu.hidden; };
 $('#friendsTab').onclick = () => go('friends');
 $('#collapse').onclick = () => S.prevSection === 'search' ? openSearch() : go(S.prevSection && S.prevSection !== 'player' ? S.prevSection : 'wave');
 $('#openQueue').onclick = () => go('queue');
-$('#modes').append($('#btnShuffle'),$('#btnRepeat'));
 $('#shelf').onclick = e => {
   const section = e.target.closest('[data-section]')?.dataset.section;
   if (section) go(section);
@@ -909,9 +909,10 @@ function activateSel() {
 const SECTION_KEYS = { 1: 'player', 2: 'wave', 3: 'queue', 4: 'history', 5: 'favorites', 6: 'settings' };
 
 document.addEventListener('keydown', (e) => {
-  if ($('#drawer').open) return;
+  if ($('#drawer').open || $('#welcome').open) return;
   const typing = ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName);
   if (e.key === 'Escape') {
+    if(document.body.classList.contains('quiet')){document.body.classList.remove('quiet');return}
     if (!menu.hidden) { menu.hidden = true; return; }
     if (S.section === 'search') closeSearch(); else if (S.view !== 'player') { S.tab = 'media'; renderTabs(); go('player'); }
     return;
@@ -997,6 +998,7 @@ function syncTransport() {
   document.body.classList.toggle('playing', playing);
   document.body.classList.toggle('home', S.view === 'wave');
   document.body.classList.toggle('nowPlaying', S.view === 'player');
+  $('#orbitNext').disabled=$('#orbitBack').disabled=!wave;
   $('#waveGo').innerHTML = ic(wave && playing && S.wave.station === chosenStation() ? 'pause' : 'play');
   $('#mini').hidden = !t || S.view === 'player';
   $('#miniPlay').innerHTML = ic(playing ? 'pause' : 'play');
@@ -1096,7 +1098,7 @@ audio.addEventListener('timeupdate', () => {
 const mixes = load('echo.mixes', []);
 let importJob;
 function renderMixes() {
-  $('#mixes').innerHTML = mixes.map((mix,i) => `<div class="mix glass"><button data-open="${i}">${thumbHtml(mix.tracks[0])}<span>${esc(mix.title)} · ${mix.tracks.length}</span></button><button data-delete="${i}" title="Удалить подборку">${ic('x')}</button></div>`).join('');
+  $('#mixes').innerHTML = mixes.map((mix,i) => `<div class="mix glass"><button data-open="${i}">${thumbHtml(mix.tracks[0]||{})}<span>${esc(mix.title)} · ${mix.tracks.length}</span></button><button data-rename="${i}" title="Изменить">•••</button><button data-delete="${i}" title="Удалить подборку">${ic('x')}</button></div>`).join('');
 }
 function openSources() {
   showView('sources');
@@ -1144,6 +1146,7 @@ $('#mixes').onclick = e => {
   const button = e.target.closest('button');
   if (!button) return;
   const {open, delete: remove} = button.dataset;
+  if(e.target.closest('[data-rename]'))return window.editMix(+e.target.closest('[data-rename]').dataset.rename);
   if (open != null) openList({...mixes[open], actions: playActions()});
   else if (remove != null && confirm('Удалить подборку из Echo?')) {
     mixes.splice(+remove, 1); save('echo.mixes', mixes); renderMixes();

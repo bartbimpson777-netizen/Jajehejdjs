@@ -7,14 +7,14 @@ struct OrbitLines: View {
         TimelineView(.animation(minimumInterval:1.0/30,paused:reduce || !look.motion)) { tick in
             let time = reduce || !look.motion ? 0.0 : tick.date.timeIntervalSinceReferenceDate / look.speed
             Canvas { ctx,size in
-                let center = CGPoint(x:size.width*0.75,y:size.height*0.51)
+                let center = CGPoint(x:size.width*0.5,y:size.height*0.51)
                 let colors = [Color(hex:look.first),Color(hex:look.accent),Color(hex:look.second)]
                 for i in 0..<15 {
                     var layer = ctx
                     let n = Double(i)
                     layer.translateBy(x:center.x,y:center.y)
                     layer.rotate(by:.radians(n*0.105 + time*0.82))
-                    let x: CGFloat = min(size.width*0.4,126)
+                    let x: CGFloat = min(size.width*0.48,225)
                     let y: CGFloat = x * CGFloat(0.32 + 0.12*sin(n*0.35+time*2.4))
                     let rect = CGRect(x:-x,y:-y,width:2*x,height:2*y)
                     layer.stroke(Path(ellipseIn:rect),with:.linearGradient(Gradient(colors:colors),startPoint:CGPoint(x:-x,y:0),endPoint:CGPoint(x:x,y:0)),lineWidth:1.35)
@@ -38,7 +38,7 @@ struct WaveStage: View {
     private var live: Bool { p.mode == .wave && p.current != nil && p.playingStation == selectedID }
     private let labels = ["activity":"Занятие","mood":"Настроение","genre":"Жанр","epoch":"Эпоха","local":"Местное","personal":"Для вас","author":"Исполнители"]
     var body: some View {
-        VStack(alignment:.leading,spacing:16) {
+        VStack(spacing:20) {
             Menu {
                 Button("Для меня") { selection = YandexAPI.waveID }
                 if p.user == nil { Button("Войти через Яндекс") { p.showLogin = true } }
@@ -57,18 +57,27 @@ struct WaveStage: View {
                     Image(systemName:"chevron.down").font(.caption)
                 }.font(.subheadline).padding(.vertical,6)
             }.accessibilityLabel("Настройки Орбиты")
-            Text("Орбита").font(.system(size:39,weight:.heavy,design:look.rounded ? .rounded : .default)).tracking(-1.7)
+            Text("Орбита").font(.system(size:58,weight:.heavy,design:look.rounded ? .rounded : .default)).tracking(-1.7)
+            HStack(spacing:32) {
+            Button { p.prev() } label: { Image(systemName:"backward.end.fill").frame(width:46,height:46).surface(23) }.disabled(!live)
             Button {
                 if live { p.togglePlay() } else { Task { await p.startWave(selectedID) } }
             } label: {
                 Image(systemName:live && p.isPlaying ? "pause.fill" : "play.fill")
-                    .font(.title3).foregroundColor(.black).frame(width:56,height:56).background(.white,in:Circle())
+                    .font(.title).foregroundColor(.black).frame(width:82,height:82).background(Color(hex:look.accent),in:Circle())
             }.accessibilityLabel(live && p.isPlaying ? "Пауза" : "Запустить Орбиту")
-        }
-        .padding(22).frame(maxWidth:.infinity,alignment:.leading)
-        .background(OrbitLines().mask(LinearGradient(colors:[.clear,.clear,.black,.black],startPoint:.leading,endPoint:.trailing)))
-        .background(Color(hex:look.first).opacity(0.13)).background(Color(white:0.055))
-        .clipShape(RoundedRectangle(cornerRadius:26,style:.continuous))
+            Button { p.next() } label: { Image(systemName:"forward.end.fill").frame(width:46,height:46).surface(23) }.disabled(!live)
+            }
+            if live, let t=p.current {
+                Button { p.fullPlayer=true } label: {
+                    Text(t.title+" · "+t.artist).lineLimit(1).font(.headline).padding(.horizontal,18).frame(height:46).background(Color(white:0.10),in:Capsule())
+                }
+            }
+        }.padding(.vertical,32).frame(maxWidth:.infinity)
+        .background(ZStack {
+            RadialGradient(colors:[Color(hex:look.second).opacity(0.52),Color(hex:look.first).opacity(0.25),.clear],center:.center,startRadius:5,endRadius:190)
+            OrbitLines().opacity(0.52)
+        })
     }
 }
 struct LyricLine {

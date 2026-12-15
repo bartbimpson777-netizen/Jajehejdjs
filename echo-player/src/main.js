@@ -84,26 +84,17 @@ async function authStatus() {
 
 function setupIpc() {
   const {shell} = require('electron');
-  const {Community,stream} = require('./community');
-  const Spotify = require('./spotify');
-  const community = new Community(), spotify = new Spotify();
-  const links = new Map(Object.entries({
-    github:'https://github.com/new?name=echo-music', access:'https://github.com/settings/personal-access-tokens/new',
-    spotify:'https://open.spotify.com/', apple:'https://music.apple.com/',
-    soundcloud:'https://soundcloud.com/you/likes', youtube:'https://music.youtube.com/library',
-  }));
-  ipcMain.handle('service:open', (_,name) => links.has(name) && shell.openExternal(links.get(name)));
-  ipcMain.handle('community:login', (_,key) => community.login(key));
-  ipcMain.handle('community:logout', () => community.logout());
-  ipcMain.handle('community:read', (_,login) => community.read(login));
-  ipcMain.handle('community:publish', (_,profile,audio) => community.publish(profile,audio));
-  ipcMain.handle('community:stream', (_,id) => stream(id));
-  ipcMain.handle('community:activity', async (_,login) => (await community.activity(login)).state);
-  ipcMain.handle('community:status', (_,song) => community.update(song));
-  ipcMain.handle('community:react', (_,to,track,emoji) => community.update(null,{to,track,emoji}));
-  ipcMain.handle('spotify:login', (_,id) => spotify.login(id,url => shell.openExternal(url)));
-  ipcMain.handle('spotify:logout', () => spotify.logout());
-  ipcMain.handle('spotify:play', (_,uri) => spotify.play(uri));
+  const credentials = new Store('echo-account');
+  ipcMain.handle('echo:session', (_,token) => {
+    if (token === undefined) return credentials.loadToken() || '';
+    if (!token) credentials.clearToken();
+    else if (/^[a-f0-9]{64}$/.test(token) && require('electron').safeStorage.isEncryptionAvailable()) credentials.saveToken(token);
+    credentials.flush();
+  });
+  ipcMain.handle('service:open', (_,url) => {
+    const target = new URL(url);
+    if (['https://accounts.spotify.com/authorize','https://accounts.google.com/o/oauth2/v2/auth'].includes(target.origin+target.pathname)) return shell.openExternal(target.href);
+  });
   ipcMain.handle('deezer', async (_, id, index) => {
     if (!/^\d+$/.test(id) || !Number.isInteger(index)) throw new Error('Неверная ссылка');
     const r = await net.fetch('https://api.deezer.com/playlist/' + id + '/tracks?limit=100&index=' + index, { signal: AbortSignal.timeout(15000) });

@@ -5,14 +5,13 @@ struct EchoApp: App {
     @StateObject private var player = Player()
     @StateObject private var look = Look()
     @StateObject private var community = Community()
-    @StateObject private var spotify = Spotify()
 
     var body: some Scene {
         WindowGroup {
             RootView()
                 .modifier(PresenceTask())
                 .environmentObject(player)
-                .environmentObject(look).environmentObject(community).environmentObject(spotify)
+                .environmentObject(look).environmentObject(community)
                 .preferredColorScheme(.dark)
                 .task { await player.bootstrap() }
         }

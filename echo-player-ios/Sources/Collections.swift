@@ -45,11 +45,10 @@ struct HomeCollections: View {
                 else { TrackListView(title:"Избранное") { .refs(try await p.api.likedRefs()) } }
             } label: { CollectionCover(title:"Избранное",index:0) }
             NavigationLink {
-                if p.user == nil { ImportView() }
-                else { PlaylistsView() }
-            } label: { CollectionCover(title:p.user == nil ? "Импорт" : "Плейлисты",index:1) }
+                MyMixes()
+            } label: { CollectionCover(title:"Плейлисты",index:1) }
             NavigationLink { ServicesView() } label: { CollectionCover(title:"Сервисы",index:2) }
-            NavigationLink { ProfileSearch() } label: { CollectionCover(title:"Люди в Echo",index:3) }
+            NavigationLink { Hub("catalog") } label: { CollectionCover(title:"Релизы Echo",index:3) }
         }
     }
 }

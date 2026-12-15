@@ -1,5 +1,6 @@
 import SwiftUI
 import WebKit
+import PhotosUI
 import UniformTypeIdentifiers
 
 extension Color {
@@ -32,6 +33,7 @@ func localFile(_ result: Result<URL,Error>, maxBytes: Int = 15000000) throws -> 
 }
 
 @MainActor final class Look: ObservableObject {
+    @AppStorage("player.layout") var layout = "card"
     @AppStorage("sourceLabel") var source = true
     @AppStorage("centered") var centered = true
     @AppStorage("remaining") var remaining = true
@@ -115,10 +117,11 @@ struct Aurora: View {
 
 struct AppearanceView: View {
     @EnvironmentObject var look: Look
-    @State private var picker = false
+    @State private var picker: PhotosPickerItem?
     @State private var error = ""
     var body: some View {
         Form {
+            LayoutPicker()
             Section {
                 Aurora().frame(height:155).clipShape(RoundedRectangle(cornerRadius:16))
                     .overlay(Image(systemName:"play.fill").font(.largeTitle).foregroundColor(Color(hex:look.accent)))
@@ -137,7 +140,7 @@ struct AppearanceView: View {
                 }
             }
             Section("Фон плеера") {
-                Button("Выбрать GIF или фото") { picker = true }
+                PhotosPicker("Выбрать GIF или фото",selection:$picker,matching:.images,preferredItemEncoding:.current)
                 if let _ = look.image {
                     Button("Убрать фон",role:.destructive) { try? FileManager.default.removeItem(at:Look.wallpaper); look.image = nil }
                     slider("Размытие",$look.blur,0...32)
@@ -180,14 +183,19 @@ struct AppearanceView: View {
                 Toggle("Округлый шрифт",isOn:$look.rounded)
             }
         }.navigationTitle("Оформление")
-        .fileImporter(isPresented:$picker,allowedContentTypes:[.image]) { result in
-            do {
-                let (_, data) = try localFile(result)
-                guard UIImage(data:data) != nil else { throw APIError(message:"Не удалось открыть изображение") }
-                try data.write(to:Look.wallpaper,options:.atomic)
-                look.image = data
-                error = ""
-            } catch { self.error = error.localizedDescription }
+        .onChange(of:picker) { item in
+            guard let item else { return }
+            Task {
+                defer { picker = nil }
+                do {
+                    guard let data=try await item.loadTransferable(type:Data.self),UIImage(data:data) != nil else { throw APIError(message:"Не удалось открыть изображение") }
+                    guard data.count <= 15000000 else { throw APIError(message:"Выберите фото или GIF до 15 МБ") }
+                    try data.write(to:Look.wallpaper,options:.atomic)
+                    look.image = data
+                    look.layout = "gradient"
+                    error = ""
+                } catch { self.error = error.localizedDescription }
+            }
         }
     }
     private func slider(_ title:String,_ value:Binding<Double>,_ limits:ClosedRange<Double>) -> some View {

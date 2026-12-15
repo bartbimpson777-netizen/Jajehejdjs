@@ -3,8 +3,8 @@ import UniformTypeIdentifiers
 
 struct Mix: Codable, Identifiable {
     var id = UUID()
-    let title: String
-    let tracks: [Track]
+    var title: String
+    var tracks: [Track]
 }
 
 enum Transfer {
@@ -86,8 +86,8 @@ enum Transfer {
 struct ImportView: View {
     @EnvironmentObject var p: Player
     @Environment(\.dismiss) private var dismiss
-    @State private var name = ""
-    @State private var input = ""
+    @State var name = ""
+    @State var input = ""
     @State private var status = ""
     @State private var picking = false
     @State private var job: Task<Void,Never>?

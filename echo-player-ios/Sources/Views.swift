@@ -43,6 +43,7 @@ struct RootView: View {
     @EnvironmentObject var look: Look
     @EnvironmentObject var p: Player
 
+    @AppStorage("echo.welcome") private var finished = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
@@ -50,12 +51,12 @@ struct RootView: View {
                 NavigationStack { WaveView().toolbar(.hidden,for:.navigationBar) }.tabItem { Label("Главная", systemImage: "house.fill") }.tag(1)
                 SearchView().tabItem { Label("Поиск", systemImage: "magnifyingglass") }.tag(2)
                 LibraryView().tabItem { Label("Музыка", systemImage: "music.note.list") }.tag(3)
-                FriendsView().tabItem { Label("Друзья",systemImage:"person.2.fill") }.tag(5)
-                ProfileView().tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
+                Hub("friends").tabItem { Label("Друзья",systemImage:"person.2.fill") }.tag(5)
+                Hub("profile").tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
             }
             .tint(Color(hex:look.accent))
-            .sheet(isPresented:$p.fullPlayer) {
-                NowPlayingView().background(Aurora().ignoresSafeArea()).foregroundColor(.white)
+            .fullScreenCover(isPresented:$p.fullPlayer) {
+                NowPlayingView().foregroundColor(.white)
                     .buttonStyle(.plain).presentationDragIndicator(.hidden)
             }
         }
@@ -70,6 +71,8 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
+        .fullScreenCover(isPresented:Binding(get:{!finished},set:{finished = !$0})) { Welcome().interactiveDismissDisabled() }
+        .onOpenURL { url in if url.host == "services" { finished = true } }
         .sheet(isPresented: $p.showLogin) {
             NavigationStack {
                 LoginWebView { token in Task { await p.completeLogin(token: token) } }
@@ -131,31 +134,62 @@ struct NowPlayingView: View {
     @State private var customize = false
     @EnvironmentObject var p: Player
     @State private var lyrics = false
+    @State private var quiet = false
     @Environment(\.accessibilityReduceMotion) private var reduce
     @State private var dragging = false
     @State private var dragValue = 0.0
 
     var body: some View {
         GeometryReader { geo in
-            let cover = min(geo.size.width - 66, max(95, geo.size.height - 405), geo.size.height * 0.51) * look.scale
-            VStack(spacing: 12) {
+            let cover = min(geo.size.width - 40, max(88, geo.size.height - 372), geo.size.height * 0.53) * look.scale
+            ZStack {
+                backdrop(geo.size)
+                if !quiet {
+                    layout(cover).transition(.opacity.combined(with:.offset(y:18)))
+                }
+            }.frame(width:geo.size.width,height:geo.size.height)
+            .contentShape(Rectangle())
+            .onTapGesture { if quiet { quiet=false } }
+            .simultaneousGesture(DragGesture(minimumDistance:55).onEnded { v in
+                guard !dragging && !lyrics else { return }
+                if abs(v.translation.width)>abs(v.translation.height) {
+                    if v.startLocation.y < geo.size.height-247 { v.translation.width < 0 ? p.next() : p.prev() }
+                } else if v.translation.height > 96 { p.fullPlayer=false }
+                else if v.translation.height < -85 { lyrics=true;quiet=false }
+            })
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.35),value:quiet)
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.35),value:lyrics)
+        }
+    }
+    @ViewBuilder private func backdrop(_ size:CGSize) -> some View {
+        ZStack {
+            Color(white:0.04)
+            if look.layout=="poster" || quiet {
+                if let image=p.coverImage {
+                    Image(uiImage:image).resizable().scaledToFill().frame(width:size.width,height:size.height+140).clipped()
+                        .id(p.current?.id).transition(.opacity)
+                } else { Aurora() }
+                if !quiet {
+                    Color.black.opacity(lyrics ? 0.6 : look.dim*0.5)
+                    LinearGradient(colors:[.black.opacity(0.24),.clear,.black.opacity(0.88)],startPoint:.top,endPoint:.bottom)
+                }
+            } else if look.layout=="gradient" { Aurora() }
+        }.frame(width:size.width,height:size.height+140).ignoresSafeArea()
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.6),value:p.current?.id)
+    }
+    private func layout(_ cover:CGFloat) -> some View {
+            VStack(spacing: 10) {
                 HStack {
                     Button { p.fullPlayer = false } label: { Image(systemName: "chevron.down").frame(width: 44, height: 44) }
                     Spacer()
                     Text(look.source ? badge : "ECHO").font(.caption.bold()).tracking(1.6).textCase(.uppercase)
                     Spacer()
                     Menu {
-                        Button("Настройки") { customize = true }
+                        Button("Оформление") { customize = true }
+                        Button("Скрыть управление") { quiet = true }
+                        if let t=p.current { AddToMix(track:t) }
                         if let t = p.current {
-                            Button("Закрепить в профиле") { community.profile.favorite = EchoSong(id:t.id,title:t.title,artist:t.artist) }
-                        }
-                        Button(p.shuffle ? "По порядку" : "Перемешать") { p.toggleShuffle() }
-                        Button(p.repeatMode == .off ? "Повторить всё" : p.repeatMode == .all ? "Повторять трек" : "Убрать повтор") { p.cycleRepeat() }
-                        Section("Таймер сна") {
-                        ForEach([15,30,45,60], id: \.self) { m in
-                            Button("Через \(m) мин") { p.sleepAfter(m) }
-                        }
-                        if p.sleepUntil != nil { Button("Отменить таймер") { p.sleepAfter(0) } }
+                            Button("Закрепить в профиле") { community.pin(t,player:p) }
                         }
                     } label: {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44)
@@ -166,32 +200,18 @@ struct NowPlayingView: View {
                     Lyrics().frame(maxHeight: .infinity)
                 } else {
                     Spacer(minLength: 0)
-                    if look.artwork { coverView(cover)
+                    if look.artwork && look.layout != "poster" { coverView(cover)
                         .id(p.current?.id)
                         .scaleEffect(p.isPlaying ? 1 : 0.91)
                         .animation(reduce || !look.motion ? nil : .spring(response: 0.48, dampingFraction: 0.76), value: p.isPlaying)
-                        .gesture(DragGesture(minimumDistance: 50).onEnded { v in
-                            if v.translation.width < -50 { p.next() }
-                            if v.translation.width > 50 { p.prev() }
-                        }) }
+                        .onTapGesture { quiet = true } }
                     Spacer(minLength: 0)
                     titles
                 }
-                VStack(spacing:8) {
-                    seekBar
-                    controls
-                }
-                .padding(.horizontal,16).padding(.vertical,10)
-                .background(Color.black.opacity(look.panel),in:RoundedRectangle(cornerRadius:28,style:.continuous))
-                HStack {
-                    Button { withAnimation(reduce || !look.motion ? nil : .easeInOut) { lyrics.toggle() } } label: {
-                        Label(lyrics ? "Обложка" : "Текст", systemImage: lyrics ? "photo" : "quote.bubble")
-                    }
-                    Spacer()
-                    if let end = p.sleepUntil { Text(end, style: .timer).monospacedDigit() }
-                    Spacer()
-                    Button { showQueue = true } label: { Label("Очередь", systemImage: "list.bullet") }
-                }.font(.subheadline).padding(.vertical, 12)
+                seekBar
+                controls.padding(.vertical,14).padding(.horizontal,10)
+                    .background(Color.white.opacity(0.055+look.panel*0.16),in:RoundedRectangle(cornerRadius:29,style:.continuous))
+                tools
             }
             .padding(.horizontal, 22).padding(.bottom, 10)
             .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.4),value:p.current?.id)
@@ -199,7 +219,25 @@ struct NowPlayingView: View {
             .sheet(isPresented: $showQueue) {
                 NavigationStack { QueueView() }.presentationDragIndicator(.visible)
             }
-        }
+    }
+    private var tools: some View {
+        HStack(spacing:0) {
+            ctl(lyrics ? "photo" : "text.quote",on:lyrics) { lyrics.toggle() }.accessibilityLabel("Текст песни")
+            ctl("slider.horizontal.3") { customize = true }.accessibilityLabel("Оформление")
+            Menu {
+                ForEach([15,30,45,60],id:\.self) { m in Button("Через "+String(m)+" мин"){p.sleepAfter(m)} }
+                if p.sleepUntil != nil { Button("Отменить"){p.sleepAfter(0)} }
+            } label: {
+                if let end=p.sleepUntil { Text(end,style:.timer).font(.caption.monospacedDigit()) }
+                else { Image(systemName:"moon").frame(maxWidth:.infinity,minHeight:44) }
+            }
+            Menu {
+                ForEach([0.75,1,1.25,1.5,2] as [Float],id:\.self) { speed in
+                    Button(String(format:"%g×",speed)){ p.playbackSpeed=speed }
+                }
+            } label: { Text(String(format:"%g×",p.playbackSpeed)).frame(maxWidth:.infinity,minHeight:44) }
+            ctl("list.bullet") { showQueue=true }.accessibilityLabel("Очередь")
+        }.padding(5).background(Color.white.opacity(0.055),in:RoundedRectangle(cornerRadius:20))
     }
     @State private var showQueue = false
 
@@ -269,23 +307,25 @@ struct NowPlayingView: View {
 
     private var controls: some View {
         HStack(spacing: 0) {
+            ctl("shuffle",on:p.shuffle){p.toggleShuffle()}
             ctl("backward.end.fill") { p.prev() }
             Button { p.togglePlay() } label: {
                 Image(systemName: p.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size:25)).frame(width:62,height:62)
                     .foregroundColor(look.filled ? .black : .white)
-                    .background(look.filled ? Color(hex:look.accent) : .clear,in:Circle())
+                    .background(look.filled ? Color.white : .clear,in:Circle())
             }
 
             ctl("forward.end.fill") { p.next() }
+            ctl(p.repeatMode == .one ? "repeat.1" : "repeat",on:p.repeatMode != .off){p.cycleRepeat()}
         }
         .foregroundColor(.white)
     }
 
     private func ctl(_ icon: String, on: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon).font(.system(size: 22)).frame(maxWidth: .infinity, minHeight: 48)
-                .foregroundColor(on ? .yellow : .white.opacity(0.8))
+            Image(systemName: icon).font(.system(size: 19)).frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundColor(on ? Color(hex:look.accent) : .white.opacity(0.8))
         }
     }
 }
@@ -392,9 +432,9 @@ struct TrackRow: View {
         .contentShape(Rectangle())
         .contextMenu {
             Button {
-                community.profile.favorite = EchoSong(id:track.id,title:track.title,artist:track.artist)
-                p.toast("Закреплено в профиле")
+                community.pin(track,player:p)
             } label: { Label("Закрепить в профиле",systemImage:"pin") }
+            AddToMix(track:track)
             Button { p.enqueueNext(track) } label: { Label("Играть следующим", systemImage: "text.insert") }
             if !track.independent { Button { Task { await p.toggleLike(track) } } label: {
                 Label(p.liked.contains(track.id) ? "Убрать из избранного" : "В избранное", systemImage: "heart")
@@ -494,21 +534,13 @@ struct LibraryView: View {
         NavigationStack {
             List {
                 Section("Моя музыка") {
-                    NavigationLink { ImportView() } label: { Label("Перенести плейлист", systemImage: "square.and.arrow.down") }
+                    NavigationLink { MyMixes() } label: { Label("Мои плейлисты",systemImage:"square.grid.2x2") }
+                    NavigationLink { Hub("catalog") } label: { Label("Релизы Echo",systemImage:"music.note") }
                     NavigationLink { ServicesView() } label: { Label("Сервисы", systemImage: "headphones") }
-                    NavigationLink { ProfileSearch() } label: { Label("Люди в Echo",systemImage:"person.2") }
+                    NavigationLink { Hub("friends") } label: { Label("Люди в Echo",systemImage:"person.2") }
                     NavigationLink { TrackListView(title: "История") { .tracks(p.history) } }
                         label: { Label("История", systemImage: "clock") }
                     NavigationLink { QueueView() } label: { Label("Очередь", systemImage: "list.bullet") }
-                }
-                if !p.mixes.isEmpty {
-                    Section("Перенесённые") {
-                        ForEach(p.mixes) { mix in
-                            NavigationLink { TrackListView(title: mix.title) { .tracks(mix.tracks) } } label: {
-                                HStack { CoverView(url: mix.tracks.first?.cover, size: 44); Text(mix.title); Spacer(); Text(String(mix.tracks.count)).foregroundStyle(.secondary) }
-                            }
-                        }.onDelete { p.mixes.remove(atOffsets: $0) }
-                    }
                 }
                 Section("Яндекс Музыка") {
                     if p.user == nil {
@@ -571,15 +603,16 @@ struct WaveView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 HStack {
-                    Image(systemName: "waveform").font(.title2).foregroundColor(Color(hex:look.accent))
+                    Image("Brand").resizable().frame(width:38,height:38).cornerRadius(12)
                     Text("ECHO").font(.headline).tracking(4)
                     Spacer()
-                    Button { p.tab = 4 } label: { Avatar(profile:c.profile,size:36) }
+                    NavigationLink { SettingsView() } label: { Image(systemName:"gearshape").frame(width:40,height:44) }
+                    Button { p.tab = 4 } label: { CoverView(url:c.avatar.isEmpty ? nil : EchoSong.base+"/media/"+c.avatar,size:38,round:true) }
                 }
                 Recommendations()
                 if look.wave { WaveStage().buttonStyle(.plain) }
                 if !p.mixes.isEmpty {
-                    Text("Ваши подборки").font(.title2.bold())
+                    Text("Плейлисты").font(.title2.bold())
                     ScrollView(.horizontal,showsIndicators:false) {
                         HStack(spacing:14) {
                             ForEach(p.mixes) { mix in
