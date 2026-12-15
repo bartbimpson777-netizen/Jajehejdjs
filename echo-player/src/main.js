@@ -2,6 +2,8 @@ const { app, BrowserWindow, ipcMain, dialog, session, Menu, net } = require('ele
 const path = require('path');
 const fs = require('fs');
 const { fileURLToPath } = require('url');
+const {owner,callback,restore}=require('./account');
+const {randomUUID}=require('node:crypto');
 const { Store } = require('./store');
 const { YandexMusic, CLIENT_ID, ALLOWED } = require('./yandex');
 const local = require('./local');
@@ -13,7 +15,16 @@ app.commandLine.appendSwitch('enable-features', 'HardwareMediaKeyHandling,MediaS
 if (!app.requestSingleInstanceLock()) { app.quit(); }
 
 let win = null;
-let store, ym, sc;
+let store, ym, sc, echoSession;
+let generation=0;
+function resetYandex(){
+  generation++;
+  ym.setToken(null);
+  ym=new YandexMusic();
+  store.clearToken();
+  store.del('owner');
+  store.flush();
+}
 const imgCache = new Map(); // url -> dataURL (маленький LRU)
 
 function createWindow() {
@@ -52,32 +63,37 @@ function allowYandexCors() {
 // ---------- OAuth (implicit flow: токен приходит во фрагменте редиректа) ----------
 function oauthLogin() {
   return new Promise((resolve) => {
+    const state=randomUUID();
     let done = false;
     const w = new BrowserWindow({
       width: 520, height: 720, parent: win, modal: true, autoHideMenuBar: true, title: 'Вход через Яндекс',
-      webPreferences: { partition: 'persist:yandex-auth', sandbox: true },
+      webPreferences: { partition: 'yandex-'+state, sandbox:true, contextIsolation:true, nodeIntegration:false },
     });
     const finish = (token) => { if (done) return; done = true; resolve(token); if (!w.isDestroyed()) w.destroy(); };
     const check = (e, url) => {
-      const m = /[#&?]access_token=([^&]+)/.exec(url);
-      if (m) { if (e && e.preventDefault) e.preventDefault(); finish(decodeURIComponent(m[1])); }
+      const token=callback(url,state);
+      if (token) { e?.preventDefault?.();finish(token); }
     };
+    w.webContents.setWindowOpenHandler(()=>({action:'deny'}));
     w.webContents.on('will-redirect', check);
     w.webContents.on('will-navigate', check);
     w.webContents.on('did-navigate', (e, url) => check(null, url));
     w.webContents.on('did-navigate-in-page', (e, url) => check(null, url));
     w.on('closed', () => finish(null));
-    w.loadURL(`https://oauth.yandex.ru/authorize?response_type=token&client_id=${CLIENT_ID}`);
+    w.loadURL(`https://oauth.yandex.ru/authorize?response_type=token&client_id=${CLIENT_ID}&force_confirm=yes&state=${state}`);
   });
 }
 
 async function authStatus() {
   if (!ym.token) return { loggedIn: false };
+  const client=ym;
   try {
-    const s = await ym.status();
+    const s = await client.status();
+    if(client!==ym)return {loggedIn:false};
+    if(!s.uid||s.uid==='0'){resetYandex();return {loggedIn:false,error:'Выберите свой аккаунт Яндекса'}}
     return { loggedIn: true, ...s };
   } catch (e) {
-    if (e.status === 401 || e.status === 403) { ym.setToken(null); store.clearToken(); }
+    if(client===ym && (e.status===401 || e.status===403))resetYandex();
     return { loggedIn: false, error: e.message };
   }
 }
@@ -85,15 +101,20 @@ async function authStatus() {
 function setupIpc() {
   const {shell} = require('electron');
   const credentials = new Store('echo-account');
+  echoSession=credentials.loadToken()||'';
+  ym.setToken(restore(store,echoSession));
   ipcMain.handle('echo:session', (_,token) => {
-    if (token === undefined) return credentials.loadToken() || '';
-    if (!token) credentials.clearToken();
-    else if (/^[a-f0-9]{64}$/.test(token) && require('electron').safeStorage.isEncryptionAvailable()) credentials.saveToken(token);
+    if(token===undefined)return echoSession;
+    if(typeof token!=='string'||(token&&!/^[a-f0-9]{64}$/.test(token)))throw Error('Неверная сессия');
+    if(echoSession!==token)resetYandex();
+    echoSession=token;
+    credentials.clearToken();
+    if(token&&require('electron').safeStorage.isEncryptionAvailable())credentials.saveToken(token);
     credentials.flush();
   });
   ipcMain.handle('service:open', (_,url) => {
     const target = new URL(url);
-    if (['https://accounts.spotify.com/authorize','https://accounts.google.com/o/oauth2/v2/auth'].includes(target.origin+target.pathname)) return shell.openExternal(target.href);
+    if (['https://accounts.spotify.com/authorize','https://accounts.google.com/o/oauth2/v2/auth','https://secure.soundcloud.com/authorize','https://connect.deezer.com/oauth/auth.php'].includes(target.origin+target.pathname)) return shell.openExternal(target.href);
   });
   ipcMain.handle('youtube:info', async (_,id) => {
     if (!/^[\w-]{11}$/.test(id)) throw Error('Неверный ID видео');
@@ -110,21 +131,32 @@ function setupIpc() {
   });
   ipcMain.handle('auth:status', authStatus);
   ipcMain.handle('auth:login', async () => {
+    const active=generation;
     const token = await oauthLogin();
-    if (!token) return { loggedIn: false, cancelled: true };
+    if (!token||active!==generation) return { loggedIn: false, cancelled: true };
+    resetYandex();
     ym.setToken(token);
-    store.saveToken(token);
-    return authStatus();
+    const result=await authStatus();
+    if(result.loggedIn&&echoSession&&require('electron').safeStorage.isEncryptionAvailable()){
+      store.set('owner',owner(echoSession));
+      store.saveToken(token);
+      store.flush();
+    }
+    return result;
   });
   ipcMain.handle('auth:logout', async () => {
-    ym.setToken(null); store.clearToken();
+    resetYandex();
     await session.fromPartition('persist:yandex-auth').clearStorageData();
     return { loggedIn: false };
   });
 
   ipcMain.handle('ym', async (e, method, ...args) => {
     if (!ALLOWED.has(method)) throw new Error('Неизвестный метод: ' + method);
-    return ym[method](...args);
+    const client=ym;
+    if(!client.token||!client.uid)throw Error('Войдите в Яндекс Музыку');
+    const result=await client[method](...args);
+    if(client!==ym)throw Error('Аккаунт изменился');
+    return result;
   });
 
   ipcMain.handle('sc', async (e, method, ...args) => {
@@ -194,7 +226,7 @@ app.whenReady().then(() => {
   store = new Store('echo-player');
   ym = new YandexMusic();
   sc = new SoundCloud(store);
-  ym.setToken(store.loadToken());
+  session.fromPartition('persist:yandex-auth').clearStorageData().catch(()=>{});
   allowYandexCors();
   setupIpc();
   createWindow();

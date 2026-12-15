@@ -73,35 +73,31 @@ func urlEncode(_ s: String) -> String {
     return s.addingPercentEncoding(withAllowedCharacters: allowed) ?? s
 }
 
-// Токен: Keychain, а при неудаче (бывает при установке через сайдлоад) — UserDefaults
+// A Yandex grant belongs only to one Echo session. Guest grants stay in RAM.
 enum TokenStore {
     private static let key = "yandex.token"
-
-    static func save(_ token: String) {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
-        SecItemDelete(base as CFDictionary)
-        var add = base
-        add[kSecValueData as String] = Data(token.utf8)
-        if SecItemAdd(add as CFDictionary, nil) == errSecSuccess {
-            UserDefaults.standard.removeObject(forKey: key)
-        } else {
-            UserDefaults.standard.set(token, forKey: key)
-        }
+    private static let query: [String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"local.echoplayer.yandex.v6",kSecAttrAccount as String:key]
+    static func migrate() {
+        let old:[String:Any] = [kSecClass as String:kSecClassGenericPassword,kSecAttrAccount as String:key,kSecAttrService as String:""]
+        SecItemDelete(old as CFDictionary)
+        UserDefaults.standard.removeObject(forKey:key)
     }
-
-    static func load() -> String? {
-        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: AnyObject?
-        if SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data,
-           let s = String(data: d, encoding: .utf8) { return s }
-        return UserDefaults.standard.string(forKey: key)
+    static func save(_ token:String,owner:String) {
+        clear()
+        guard !owner.isEmpty else { return }
+        var q = query
+        q[kSecValueData as String] = try? JSONEncoder().encode([owner,token])
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(q as CFDictionary,nil)
     }
-
-    static func clear() {
-        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrAccount as String: key]
-        SecItemDelete(base as CFDictionary)
-        UserDefaults.standard.removeObject(forKey: key)
+    static func load(owner:String) -> String? {
+        var q=query
+        q[kSecReturnData as String]=true
+        var item:CFTypeRef?
+        guard !owner.isEmpty,SecItemCopyMatching(q as CFDictionary,&item)==errSecSuccess,
+              let data=item as? Data,let pair=try? JSONDecoder().decode([String].self,from:data),
+              pair.count==2,pair[0]==owner else { clear();return nil }
+        return pair[1]
     }
+    static func clear(){SecItemDelete(query as CFDictionary)}
 }

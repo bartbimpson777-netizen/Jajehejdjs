@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import AVFoundation
 import MediaPlayer
 import Combine
@@ -44,7 +45,7 @@ final class Player: ObservableObject {
     enum Repeat { case off, all, one }
 
     // состояние плеера
-    @Published var queue: [Track] = []
+    @Published var queue: [Track] = [] { didSet { if pendingTrack != nil { cancelStandby() } } }
     @Published var index = -1
     @Published var isPlaying = false
     @Published var position: Double = 0
@@ -104,11 +105,109 @@ final class Player: ObservableObject {
 
     @Published var playbackSpeed:Float = 1 {
         didSet {
+            cancelStandby()
             player.defaultRate = playbackSpeed
             if isPlaying { player.rate = playbackSpeed }
         }
     }
-    private let player = AVPlayer()
+    @Published var crossfade = UserDefaults.standard.object(forKey:"echo.fade") as? Double ?? 5 {
+        didSet { UserDefaults.standard.set(crossfade,forKey:"echo.fade");cancelStandby() }
+    }
+    private var player = AVPlayer()
+    private var standby: AVPlayer?
+    private var pendingTrack: Track?
+    private var pendingIndex = -1
+    private var pendingVia = false
+    private var pendingJob:Task<Void,Never>?
+    private var overlapping = false
+    private var wantsPlay = false
+    private func cancelStandby() {
+        pendingJob?.cancel()
+        pendingJob=nil
+        standby?.pause()
+        standby=nil
+        pendingTrack=nil
+        overlapping=false
+        pendingIndex = -1
+        player.volume=1
+    }
+
+    private var upcoming: Int? {
+        guard repeatMode != .one,queue.indices.contains(index) else { return nil }
+        if shuffle && mode != .wave && queue.count>1 {
+            if queue.indices.contains(pendingIndex),pendingIndex != index { return pendingIndex }
+            let n=Int.random(in:0..<(queue.count-1))
+            return n >= index ? n+1 : n
+        }
+        if index+1<queue.count { return index+1 }
+        return mode != .wave && repeatMode == .all && queue.count>1 ? 0 : nil
+    }
+    // Warm up the second decoder close to the transition, before signed URLs expire.
+    private func transitionTick() {
+        guard wantsPlay, started, duration>0, player.timeControlStatus == .playing else { return }
+        guard let i=upcoming else { if pendingTrack != nil {cancelStandby()};return }
+        if pendingTrack != nil && (pendingIndex != i || pendingTrack != queue[i]) { cancelStandby() }
+        let left=(duration-position)/Double(playbackSpeed)
+        guard left < crossfade+15 else { return }
+        if pendingTrack == nil {
+            let t=queue[i],stamp=token
+            pendingIndex=i
+            pendingTrack=t
+            pendingJob=Task {
+                guard let (url,via)=try? await resolve(t),!Task.isCancelled,stamp==token else { return }
+                let deck=AVPlayer(url:url)
+                deck.volume=0
+                deck.defaultRate=playbackSpeed
+                pendingVia=via
+                standby=deck
+            }
+        }
+        guard let deck=standby,deck.currentItem?.status == .readyToPlay else { return }
+        let newDuration=deck.currentItem?.duration.seconds ?? 0
+        let limit=newDuration.isFinite && newDuration>0 ? newDuration : duration
+        let span=min(crossfade,min(duration,limit)/Double(playbackSpeed)*0.45)
+        guard span>0,left<=span else { return }
+        if !overlapping { overlapping=true;deck.play() }
+        guard deck.timeControlStatus == .playing else { return }
+        let angle=min(1,max(0,1-left/span))*Double.pi/2
+        player.volume=Float(cos(angle))
+        deck.volume=Float(sin(angle))
+    }
+
+    private func promoteStandby()->Bool {
+        guard let i=upcoming,i==pendingIndex,let t=pendingTrack,t==queue[i],
+              let deck=standby,let item=deck.currentItem,item.status == .readyToPlay else { return false }
+        let via=pendingVia
+        standby=nil
+        cancelStandby()
+        if let timeObs { player.removeTimeObserver(timeObs) }
+        bag.removeAll()
+        player.pause()
+        token += 1
+        back.append(index)
+        index=i
+        player=deck
+        player.volume=1
+        viaSC=via
+        let seconds=player.currentTime().seconds
+        position=seconds.isFinite ? seconds : 0
+        duration=t.duration
+        started=false
+        loadCover(t,token)
+        setupObservers()
+        observe(item,token)
+        if wantsPlay { player.play() }
+        updateNowPlaying()
+        return true
+    }
+    func mixURL(_ track:Track) async throws -> URL {
+        let (url,_) = try await resolve(track)
+        guard url.scheme=="https", !url.absoluteString.lowercased().contains("m3u8") else {
+            throw APIError(message:"Для этого потока недоступен DJ-режим. Выберите аудиофайл.")
+        }
+        return url
+    }
+
     private var bag = Set<AnyCancellable>()
     private var itemObs: AnyCancellable?
     private var endObs: AnyCancellable?
@@ -141,41 +240,71 @@ final class Player: ObservableObject {
 
     // MARK: - Аккаунт
 
-    func bootstrap() async {
-        if let t = TokenStore.load() {
-            api.token = t
+    private var owner = ""
+    private func scope(_ session:String) -> String {
+        if session.isEmpty { return "" }
+        return Data(SHA256.hash(data:Data(session.utf8))).base64EncodedString()
+    }
+    func bootstrap(session:String) async {
+        TokenStore.migrate()
+        owner=scope(session)
+        if let t=TokenStore.load(owner:owner) {
+            api.token=t
             await refreshUser()
         }
     }
 
+    func switchAccount(_ session:String) {
+        guard owner != scope(session) else { return }
+        logout()
+        owner=scope(session)
+        UserDefaults.standard.removeObject(forKey:"echo.queries")
+        UserDefaults.standard.removeObject(forKey:"orbit.station")
+        clearHistory()
+        profileRevision = UUID()
+    }
+    @Published var profileRevision = UUID()
     func completeLogin(token t: String) async {
         showLogin = false
-        api.token = t
-        TokenStore.save(t)
+        logout()
+        api.token=t
         await refreshUser()
-        if user != nil { toast("Вы вошли как \(user?.name ?? "")") }
+        guard api.token==t, let user else { return }
+        TokenStore.save(t,owner:owner)
+        toast("Яндекс Музыка · "+user.name)
     }
-
     func refreshUser() async {
+        let active=api.token
         do {
-            user = try await api.status()
+            let account = try await api.status()
+            guard api.token==active else { return }
+            user=account
             await loadLiked()
-        } catch let e as APIError where e.status == 401 || e.status == 403 {
-            logout()
-            toast("Сессия истекла — войдите снова")
         } catch {
-            toast("Яндекс: \(error.localizedDescription)")
+            guard api.token==active else { return }
+            if let e=error as? APIError, [401,403].contains(e.status) { logout() }
+            toast("Яндекс · "+error.localizedDescription)
         }
     }
 
     func logout() {
-        api.token = nil; api.uid = nil
+        token += 1
+        cancelStandby()
+        wantsPlay=false
+        player.pause()
+        player.replaceCurrentItem(with:nil)
+        itemObs=nil; endObs=nil; started=false; back=[]
+        queue=[]; index = -1; position=0; duration=0; mode = .normal
+        coverImage=nil; waveBatch=nil; fullPlayer=false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo=nil
+        api.token = nil
         TokenStore.clear()
         user = nil; liked = []; stations = []
     }
 
     func loadLiked() async {
-        if let refs = try? await api.likedRefs() {
+        let active=api.token
+        if let refs = try? await api.likedRefs(),active==api.token {
             liked = Set(refs.map { String($0.split(separator: ":").first ?? "") })
         }
     }
@@ -183,9 +312,11 @@ final class Player: ObservableObject {
     func toggleLike(_ t: Track) async {
         guard !t.independent else { return }
         guard user != nil else { showLogin = true; return }
+        let active=api.token
         let on = !liked.contains(t.id)
         if on { liked.insert(t.id) } else { liked.remove(t.id) }
         do { try await api.like(t.id, on) } catch {
+            guard active==api.token else { return }
             if on { liked.remove(t.id) } else { liked.insert(t.id) }
             toast("Не удалось изменить: \(error.localizedDescription)")
         }
@@ -193,7 +324,8 @@ final class Player: ObservableObject {
 
     func loadStations() async {
         guard user != nil, stations.isEmpty else { return }
-        stations = (try? await api.stations()) ?? []
+        let active=api.token
+        if let list=try? await api.stations(), active==api.token { stations=list }
     }
 
     // MARK: - Очередь
@@ -239,6 +371,7 @@ final class Player: ObservableObject {
             guard let url = EchoSong.audioURL(t.id) else { throw APIError(message: "Недоступная запись") }
             return (url, false)
         }
+        guard user != nil,api.token != nil else { throw APIError(message:"Войдите в Яндекс Музыку") }
         var ymErr: Error = APIError(message: "Трек недоступен в Яндекс Музыке")
         if t.available {
             do { return (try await api.streamURL(t.id, quality: quality), false) } catch { ymErr = error }
@@ -257,6 +390,8 @@ final class Player: ObservableObject {
         finalize(ended: false)
         token += 1
         let tok = token
+        cancelStandby()
+        wantsPlay=true
         if MPMediaLibrary.authorizationStatus() == .authorized { MPMusicPlayerController.applicationMusicPlayer.pause() }
         player.pause()
         player.replaceCurrentItem(with: nil)
@@ -274,7 +409,7 @@ final class Player: ObservableObject {
                 let item = AVPlayerItem(url: url)
                 observe(item, tok)
                 player.replaceCurrentItem(with: item)
-                player.play()
+                if wantsPlay {player.play()}
             } catch {
                 guard tok == token else { return }
                 toast("Не удалось воспроизвести: \(error.localizedDescription)")
@@ -310,22 +445,24 @@ final class Player: ObservableObject {
             Task { @MainActor in
                 guard let self = self, tok == self.token else { return }
                 self.finalize(ended: true)
-                self.next(auto: true)
+                if !self.promoteStandby() {self.next(auto: true)}
             }
         }
     }
 
     private func setupObservers() {
+        let observed = player
         player.publisher(for: \.timeControlStatus).receive(on: DispatchQueue.main).sink { [weak self] s in
-            Task { @MainActor in self?.statusChanged(s) }
+            Task { @MainActor in if self?.player === observed { self?.statusChanged(s) } }
         }.store(in: &bag)
-        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.1, preferredTimescale: 10), queue: .main) { [weak self] t in
+        timeObs = player.addPeriodicTimeObserver(forInterval: CMTime(seconds: 0.05, preferredTimescale: 100), queue: .main) { [weak self] t in
             Task { @MainActor in
-                guard let self = self else { return }
+                guard let self = self, self.player === observed else { return }
                 let s = t.seconds
                 if s.isFinite {
                     let changed = floor(s) != floor(self.position)
                     self.position = s
+                    self.transitionTick()
                     if changed { self.updateNowPlaying() }
                 }
             }
@@ -334,6 +471,8 @@ final class Player: ObservableObject {
 
     private func statusChanged(_ s: AVPlayer.TimeControlStatus) {
         isPlaying = s != .paused
+        if overlapping && s == .waitingToPlayAtSpecifiedRate { standby?.pause() }
+        if overlapping && s == .playing && wantsPlay { standby?.play() }
         updateNowPlaying()
         guard s == .playing, !started, let t = current else { return }
         started = true
@@ -399,14 +538,15 @@ final class Player: ObservableObject {
         else { seek(to: 0) }
     }
 
-    func resume() { if current != nil { player.play() } }
-    func pause() { player.pause() }
+    func resume() { if current != nil { wantsPlay=true;player.play() } }
+    func pause() { wantsPlay=false;standby?.pause();player.pause() }
     func togglePlay() {
         if current == nil { Task { await startWave() }; return }
-        if player.timeControlStatus == .paused { player.play() } else { player.pause() }
+        if player.timeControlStatus == .paused { resume() } else { pause() }
     }
 
     func seek(to s: Double) {
+        cancelStandby()
         player.seek(to: CMTime(seconds: s, preferredTimescale: 600))
         position = s
         updateNowPlaying()
@@ -414,10 +554,12 @@ final class Player: ObservableObject {
 
     func toggleShuffle() {
         if mode == .wave { toast("В «Орбите» перемешивание не нужно"); return }
+        cancelStandby()
         shuffle.toggle()
     }
 
     func cycleRepeat() {
+        cancelStandby()
         switch repeatMode {
         case .off: repeatMode = .all
         case .all: repeatMode = .one
@@ -504,7 +646,7 @@ final class Player: ObservableObject {
             MPMediaItemPropertyAlbumTitle: t.album,
             MPMediaItemPropertyPlaybackDuration: duration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: position,
-            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? 1.0 : 0.0,
+            MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? Double(playbackSpeed) : 0.0,
         ]
         if let img = coverImage {
             info[MPMediaItemPropertyArtwork] = MPMediaItemArtwork(boundsSize: img.size) { _ in img }

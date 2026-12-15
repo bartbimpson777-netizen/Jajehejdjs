@@ -38,7 +38,7 @@
       ${field('password','Пароль от 8 символов','password','required minlength="8" autocomplete="'+(signup?'new':'current')+'-password"')}
       <button class="hot">${signup?'Зарегистрироваться':'Войти'}</button></form>
       ${signup?btn('login','Уже есть аккаунт','bare'):btn('register','Создать аккаунт')}
-      ${page==='services'?btn('import','Перенести плейлист из файла'):btn('catalog','Релизы Echo')}${btn('settings','Настройки','bare')}`);
+      ${page.startsWith('services')?btn('import','Перенести плейлист из файла'):btn('catalog','Релизы Echo')}${btn('settings','Настройки','bare')}`);
   }
   const face=p=>`<div class="face ${esc(p.frame||'')}">${p.avatar?'<img alt="" src="'+media(p.avatar)+'">':esc((p.name||p.handle)[0].toUpperCase())}</div>`;
   function song(t){
@@ -140,15 +140,24 @@
   function renderShare(name){
     if(el('#sendTrack'))el('#sendTrack').innerHTML=current?btn('send:'+name,'Отправить · '+esc(current.title)):'';
   }
-  async function services(){
-    const items=await request('/services');
-    const names={spotify:'Spotify',youtube:'YouTube Music'};
+  async function services(selected){
+    const items=await request('/services?v=6');
+    if(selected)items.sort((a,b)=>Number(b.id===selected)-Number(a.id===selected));
+    const names={spotify:'Spotify',youtube:'YouTube Music',soundcloud:'SoundCloud',deezer:'Deezer'};
     paint('Сервисы',items.map(p=>'<h2>'+names[p.id]+'</h2>'+
       (p.connected?btn('lists:'+p.id,'Мои плейлисты','hot')+btn('disconnect:'+p.id,'Отключить','bare'):
        p.pending?'<aside>Завершите вход в браузере и вернитесь в Echo.</aside>'+btn('disconnect:'+p.id,'Отмена'):
-       p.ready?btn('connect:'+p.id,'Подключить'):'<aside>Вход пока недоступен. '+(p.id==='spotify'?'Выберите JSON из архива данных Spotify.':'Выберите CSV плейлиста из Google Takeout.')+'</aside>')).join('')+
+       p.ready?btn('connect:'+p.id,'Подключить'):'<aside>Вход пока недоступен. '+(p.id==='spotify'?'Выберите JSON из архива данных Spotify.':p.id==='youtube'?'Выберите CSV плейлиста из Google Takeout.':p.id==='deezer'?'Перенесите плейлист по ссылке.':'Перенесите треки из CSV.')+'</aside>')).join('')+
        btn('import','Перенести из файла')+'<small>Плейлисты YouTube доступны через YouTube Data API. Для переноса Echo ищет треки в Яндекс Музыке. Сессия сервиса действует до часа.</small>','profile');
-    if(items.some(p=>p.pending))timer=setTimeout(()=>open('services'),4000);
+    if(items.some(p=>p.pending)){
+      const currentPage=epoch;
+      timer=setInterval(async()=>{
+        try{
+          const next=await request('/services?v=6');
+          if(epoch===currentPage&&next.some(p=>!p.pending&&items.find(old=>old.id===p.id)?.pending))open('services');
+        }catch(e){note(e.message)}
+      },3500);
+    }
   }
   async function open(key){
     clearInterval(timer);songList=[];page=key;
@@ -180,7 +189,7 @@
       if(action==='profile')return profile();
       if(action==='friends')return friends();
       if(action==='edit')return edit();
-      if(action==='services')return services();
+      if(action==='services')return services(name);
       if(action==='admin'){
         const admin=me.role==='admin';
         return paint('Управление','<form data-form="'+(admin?'role':'claim')+'">'+

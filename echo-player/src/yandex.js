@@ -43,12 +43,14 @@ class YandexMusic {
     const url = new URL(path.startsWith('http') ? path : BASE + path);
     if (query) for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== null) url.searchParams.set(k, v);
     const headers = { 'X-Yandex-Music-Client': CLIENT_HEADER, 'Accept-Language': 'ru' };
-    if (this.token) headers.Authorization = 'OAuth ' + this.token;
+    const initial=this.token;
+    if(this.token && url.origin===BASE) headers.Authorization = 'OAuth ' + this.token;
     let body;
     if (form) { body = new URLSearchParams(form).toString(); headers['Content-Type'] = 'application/x-www-form-urlencoded'; }
     else if (json) { body = JSON.stringify(json); headers['Content-Type'] = 'application/json'; }
-    const res = await net.fetch(url.toString(), { method, headers, body });
+    const res = await net.fetch(url.toString(), { method, headers, body, credentials:'omit',cache:'no-store' });
     const text = await res.text();
+    if(initial!==this.token)throw Error("Аккаунт изменился");
     let data = null;
     try { data = JSON.parse(text); } catch { /* не JSON */ }
     if (!res.ok) {

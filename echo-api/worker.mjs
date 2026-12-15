@@ -114,7 +114,7 @@ async function route(req,env) {
       return json({streak,messages:messages.reverse().map(m=>({...m,body:JSON.parse(m.body)}))})
     }
  }
- if(path==='/services')return json(await services(env,sid,first))
+ if(path==='/services')return json((await services(env,sid,first)).filter(p=>q('v')==='6'||['spotify','youtube'].includes(p.id)))
  check(post,'Нет такого запроса',404)
  if(path==='/logout'){
     await run('DELETE FROM sessions WHERE id=?',sid)
@@ -172,33 +172,41 @@ export default {async fetch(req,env){
  catch(e){return json({error:e.status?e.message:'Сервис временно недоступен'},e.status||500)}
 }}
 
+const providers = {
+  spotify: ['SPOTIFY','https://accounts.spotify.com/authorize','https://accounts.spotify.com/api/token','playlist-read-private playlist-read-collaborative user-modify-playback-state'],
+  youtube: ['GOOGLE','https://accounts.google.com/o/oauth2/v2/auth','https://oauth2.googleapis.com/token','https://www.googleapis.com/auth/youtube.readonly'],
+  soundcloud: ['SOUNDCLOUD','https://secure.soundcloud.com/authorize','https://secure.soundcloud.com/oauth/token',''],
+  deezer: ['DEEZER','https://connect.deezer.com/oauth/auth.php','https://connect.deezer.com/oauth/access_token.php','basic_access']
+}
 function provider(id,env,origin){
- const spotify=id==='spotify'
- check(spotify||id==='youtube')
- return {spotify,client:spotify?env.SPOTIFY_ID:env.GOOGLE_ID,secret:spotify?env.SPOTIFY_SECRET:env.GOOGLE_SECRET,
-   redirect:origin+'/oauth/callback/'+id,
-   auth:spotify?'https://accounts.spotify.com/authorize':'https://accounts.google.com/o/oauth2/v2/auth',
-   scope:spotify?'playlist-read-private playlist-read-collaborative user-modify-playback-state':'https://www.googleapis.com/auth/youtube.readonly'}
+ check(typeof id==='string' && Object.hasOwn(providers,id))
+ const [prefix,auth,exchange,scope]=providers[id]
+ return {spotify:id==='spotify',client:env[prefix+'_ID'],secret:env[prefix+'_SECRET'],
+   redirect:origin+'/oauth/callback/'+id,auth,exchange,scope}
 }
 async function services(env,sid,first) {
- return Promise.all(['spotify','youtube'].map(async id=>{
+ return Promise.all(Object.keys(providers).map(async id=>{
    const p=provider(id,env,''), link=await first('SELECT access FROM connections WHERE session=? AND provider=? AND expires>?',sid,id,Date.now())
    return {id,ready:!!(p.client&&p.secret),connected:!!link?.access,pending:!!link&&!link.access}
  }))
 }
 async function callback(id,env,u,first,run){
  const p=provider(id,env,u.origin)
+ check(p.client&&p.secret,'Сервис пока недоступен',503)
  const link=await first('DELETE FROM connections WHERE state=? AND provider=? AND expires>? RETURNING *',await digest(u.searchParams.get('state')||''),id,Date.now())
  if(!link||!u.searchParams.get('code'))return page('Вход отменён','Вернитесь в Echo и попробуйте ещё раз.')
  const body=new URLSearchParams({grant_type:'authorization_code',code:u.searchParams.get('code'),redirect_uri:p.redirect,code_verifier:link.verifier,client_id:p.client})
  const headers={}
  if(p.spotify)headers.Authorization='Basic '+btoa(p.client+':'+p.secret)
  else body.set('client_secret',p.secret)
- const res=await fetch(p.spotify?'https://accounts.spotify.com/api/token':'https://oauth2.googleapis.com/token',{method:'POST',headers,body})
+ // Deezer uses its own server-to-server exchange and does not support PKCE.
+ const res=id==='deezer'
+   ? await fetch(p.exchange+'?'+new URLSearchParams({app_id:p.client,secret:p.secret,code:body.get('code'),output:'json'}),{redirect:'error'})
+   : await fetch(p.exchange,{method:'POST',headers,body,redirect:'error'})
  if(!res.ok)return page('Вход не завершён','Проверьте разрешения в сервисе и повторите вход из Echo.')
  const token=await res.json()
- check(token.access_token)
- await run('INSERT OR IGNORE INTO connections(session,provider,access,expires) VALUES(?,?,?,?)',link.session,id,token.access_token,Date.now()+1000*Math.min(3600,token.expires_in||3600))
+ check(typeof token.access_token==='string'&&token.access_token,'Сервис отклонил вход')
+ await run('INSERT OR IGNORE INTO connections(session,provider,access,expires) VALUES(?,?,?,?)',link.session,id,token.access_token,Date.now()+1000*Math.min(3600,Number(token.expires_in||token.expires)||3600))
  return page('Готово','Вернитесь в Echo, чтобы выбрать плейлист.<p><a href="echoplayer://services">Открыть Echo на iPhone</a></p>')
 }
 async function connect(path,env,u,sid,data,first,run){
@@ -208,7 +216,13 @@ async function connect(path,env,u,sid,data,first,run){
     const state=nonce(),verifier=nonce()
     const challenge=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(verifier))))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'')
     await run('INSERT OR REPLACE INTO connections(session,provider,state,verifier,expires) VALUES(?,?,?,?,?)',sid,id,await digest(state),verifier,Date.now()+600000)
-    return json({url:p.auth+'?'+new URLSearchParams({client_id:p.client,redirect_uri:p.redirect,response_type:'code',scope:p.scope,state,code_challenge:challenge,code_challenge_method:'S256'})})
+    const query=id==='deezer'
+      ? {app_id:p.client,redirect_uri:p.redirect+'?state='+state,perms:p.scope}
+      : {client_id:p.client,redirect_uri:p.redirect,response_type:'code',state,code_challenge:challenge,code_challenge_method:'S256'}
+    if(id!=='deezer'&&p.scope)query.scope=p.scope
+    if(id==='youtube')query.prompt='select_account'
+    if(p.spotify)query.show_dialog='true'
+    return json({url:p.auth+'?'+new URLSearchParams(query)})
  }
  if(path==='/oauth/stop'){
     await run('DELETE FROM connections WHERE session=? AND provider=?',sid,id)
@@ -223,8 +237,38 @@ async function connect(path,env,u,sid,data,first,run){
     check(result.ok,'Нужен Spotify Premium и активное устройство Spotify Connect')
     return json()
  }
+ check(['/oauth/lists','/oauth/items'].includes(path))
  const list=data.list
  check(!list||/^[\w-]{1,120}$/.test(list))
+ if(id==='deezer'||id==='soundcloud'){
+   const sc=id==='soundcloud'
+   check(!list||/^\d+$/.test(list))
+   const base=sc?'https://api.soundcloud.com':'https://api.deezer.com'
+   const endpoint=list?'/playlists/'+list+'/tracks':'/me/playlists'
+   const path=sc?endpoint:endpoint.replace('/playlists/','/playlist/')
+   const result=[]
+   for(let page=0;page<10;page++){
+     const url=new URL(base+path)
+     url.searchParams.set(sc?'offset':'index',String(page*50))
+     url.searchParams.set('limit','50')
+     if(!sc)url.searchParams.set('access_token',link.access)
+     const response=await fetch(url,{headers:sc?{Authorization:'OAuth '+link.access}:{},redirect:'error'})
+     check(response.ok,'Сервис не открыл библиотеку. Проверьте разрешения.',422)
+     const data=await response.json()
+     const items=sc?(data.collection||data):data.data
+     check(Array.isArray(items)&&!data.error,'Сервис не открыл библиотеку. Войдите повторно.',422)
+     for(const t of items){
+       if(!t?.title)continue
+       if(!list)result.push({id:String(t.id),title:t.title})
+       else {
+         const artist=sc?(t.publisher_metadata?.artist||t.user?.username):t.artist?.name
+         if(artist)result.push({artist,title:t.title})
+       }
+     }
+     if(items.length<50||(!sc&&!data.next))break
+   }
+   return json(result)
+ }
  let next='',out=[]
  do {
    const spotifyPath=list?'playlists/'+list+'/items':'me/playlists'

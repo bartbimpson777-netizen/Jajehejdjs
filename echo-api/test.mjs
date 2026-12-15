@@ -112,3 +112,45 @@ test('OAuth disabled without keys, one-time PKCE and playlist import for both pr
    await r('/oauth/stop',a,{provider})
  }
 })
+
+test('SoundCloud and Deezer grants belong only to the initiating session',async t=>{
+ const {request:r,create,env}=setup()
+ const a=await create('alice'),b=await create('bob')
+ Object.assign(env,{SOUNDCLOUD_ID:'sc',SOUNDCLOUD_SECRET:'test',DEEZER_ID:'dz',DEEZER_SECRET:'test'})
+ t.mock.method(globalThis,'fetch',async (uri,options)=>{
+   const url=new URL(uri)
+   if(url.host==='secure.soundcloud.com'){
+     assert.equal(options.body.get('client_id'),'sc')
+     assert.ok(options.body.get('code_verifier'))
+     return Response.json({access_token:'s-token',expires_in:3600})
+   }
+   if(url.host==='connect.deezer.com'){
+     assert.equal(url.searchParams.get('app_id'),'dz')
+     return Response.json({access_token:'d-token',expires:3600})
+   }
+   const tracks=url.pathname.endsWith('/tracks')
+   const rows=tracks?[{artist:{name:'Band'},title:'Sun',user:{username:'Band'}}]:[{id:123,title:'Sunset'}]
+   if(url.host==='api.soundcloud.com'){
+     assert.equal(options.headers.Authorization,'OAuth s-token')
+     return Response.json(rows)
+   }
+   assert.equal(url.searchParams.get('access_token'),'d-token')
+   return Response.json({data:rows})
+ })
+ for(const provider of ['soundcloud','deezer']){
+   const {url}=await r('/oauth/start',a,{provider})
+   const q=new URL(url).searchParams
+   assert.equal(url.includes('secret'),false)
+   const cb=new URL(q.get('redirect_uri'))
+   if(q.has('state'))cb.searchParams.set('state',q.get('state'))
+   cb.searchParams.set('code','sample')
+   const result=await worker.fetch(new Request(cb),env)
+   assert.match(await result.text(),/Готово/)
+   await r('/oauth/lists',b,{provider},403)
+   const lists=await r('/oauth/lists',a,{provider})
+   assert.equal(lists[0].title,'Sunset')
+   assert.equal((await r('/oauth/items',a,{provider,list:lists[0].id}))[0].artist,'Band')
+ }
+ await r('/logout',a,{})
+ await r('/oauth/lists',a,{provider:'soundcloud'},401)
+})

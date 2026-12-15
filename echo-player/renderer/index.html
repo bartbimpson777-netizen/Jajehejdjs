@@ -2,7 +2,7 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: file: https:; media-src 'self' file: blob: https: data:; connect-src https:;">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data: file: https:; media-src 'self' file: blob: https: data:; connect-src 'self' file: https:;">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Echo Player</title>
 <link rel="stylesheet" href="style.css">
@@ -88,7 +88,7 @@
     <div class="extras">
       <button class="pill" id="openQueue">Очередь</button>
       <button id="lyricsToggle" class="pill glass" title="Поиск по названию, альбому и исполнителю в LRCLIB">Текст</button>
-      <button class="pill" id="focusMode">Скрыть кнопки</button><button class="pill" id="speedMode">1×</button><button class="pill" id="more" title="Настройки">Настройки</button>
+      <button class="pill" id="focusMode" aria-label="Скрыть управление" title="Скрыть управление">⛶</button><button id="openDJ" class="pill">DJ</button><button class="pill" id="speedMode">1×</button><button class="pill" id="more" title="Настройки">Настройки</button>
     </div>
     <div id="lyrics" hidden></div>
   </section>
@@ -146,12 +146,12 @@
   <section id="v-settings" class="view" hidden></section>
   <section class="view" id="v-sources" hidden>
     <nav id="nav" class="nav"></nav>
-    <h3>Моя музыка</h3>
+    <h3>Моя музыка <button id="libraryDJ" class="pill glass">DJ-режим</button></h3>
     <div class="sources">
       <div>
         <div class="panel glass"><h4>Плейлисты</h4><button id="createMix" class="pill">＋ Создать</button><div id="mixes"></div></div>
         <div class="glass panel"><h4>Яндекс Музыка</h4><button class="pill glass" id="ymLogin"></button></div>
-        <button id="providers" class="pill glass">Spotify и YouTube Music</button>
+        <button id="providers" class="pill glass">Подключить другие сервисы</button>
         <button class="pill glass" id="myFiles">Локальные файлы</button>
       </div>
       <div>
@@ -188,6 +188,7 @@
       </select>
 </div>
 <dialog id="welcome"></dialog>
+<dialog id="mixer"></dialog>
 <dialog id="drawer" class="panel">
   <div class="drawerTitle"><button id="return" title="Назад">←</button><h4 id="sheetTitle"></h4><button id="closeSheet" title="Закрыть">×</button></div>
   <div id="sheet"></div>
@@ -201,5 +202,6 @@
 <script src="app.js"></script>
 <script src="hub/hub.js"></script>
 <script src="studio.js"></script>
+<script src="dj.js"></script>
 </body>
 </html>

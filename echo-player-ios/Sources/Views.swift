@@ -43,14 +43,14 @@ struct RootView: View {
     @EnvironmentObject var look: Look
     @EnvironmentObject var p: Player
 
-    @AppStorage("echo.welcome") private var finished = false
+    @AppStorage("echo.welcome6") private var finished = false
     var body: some View {
         ZStack {
             Color.black.ignoresSafeArea()
             TabView(selection: $p.tab) {
                 NavigationStack { WaveView().toolbar(.hidden,for:.navigationBar) }.tabItem { Label("Главная", systemImage: "house.fill") }.tag(1)
-                SearchView().tabItem { Label("Поиск", systemImage: "magnifyingglass") }.tag(2)
-                LibraryView().tabItem { Label("Музыка", systemImage: "music.note.list") }.tag(3)
+                SearchView().id(p.profileRevision).tabItem { Label("Поиск", systemImage: "magnifyingglass") }.tag(2)
+                LibraryView().id(p.profileRevision).tabItem { Label("Музыка", systemImage: "music.note.list") }.tag(3)
                 Hub("friends").tabItem { Label("Друзья",systemImage:"person.2.fill") }.tag(5)
                 Hub("profile").tabItem { Label("Профиль", systemImage: "person.fill") }.tag(4)
             }
@@ -72,7 +72,7 @@ struct RootView: View {
             }
         }
         .fullScreenCover(isPresented:Binding(get:{!finished},set:{finished = !$0})) { Welcome().interactiveDismissDisabled() }
-        .onOpenURL { url in if url.host == "services" { finished = true } }
+
         .sheet(isPresented: $p.showLogin) {
             NavigationStack {
                 LoginWebView { token in Task { await p.completeLogin(token: token) } }
@@ -92,9 +92,11 @@ struct LoginWebView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator(onToken) }
 
     func makeUIView(context: Context) -> WKWebView {
-        let w = WKWebView(frame: .zero)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        let w = WKWebView(frame:.zero,configuration:config)
         w.navigationDelegate = context.coordinator
-        if let u = URL(string: "https://oauth.yandex.ru/authorize?response_type=token&client_id=\(YandexAPI.clientID)") {
+        if let u = URL(string: "https://oauth.yandex.ru/authorize?response_type=token&client_id=\(YandexAPI.clientID)&force_confirm=yes&state=\(context.coordinator.state)") {
             w.load(URLRequest(url: u))
         }
         return w
@@ -104,21 +106,25 @@ struct LoginWebView: UIViewRepresentable {
 
     final class Coordinator: NSObject, WKNavigationDelegate {
         let callback: (String) -> Void
+        let state=UUID().uuidString
         var done = false
         init(_ cb: @escaping (String) -> Void) { callback = cb }
 
         func check(_ url: URL?) {
-            guard !done, let s = url?.absoluteString, let r = s.range(of: "access_token=") else { return }
-            let tok = String(s[r.upperBound...].prefix { $0 != "&" })
-            guard !tok.isEmpty else { return }
-            done = true
-            callback(tok.removingPercentEncoding ?? tok)
+            guard !done,let url, url.scheme=="https",["oauth.yandex.ru","oauth.yandex.com","music.yandex.ru","music.yandex.com"].contains(url.host ?? ""),
+                  let fragment=url.fragment else { return }
+            var parts=URLComponents()
+            parts.percentEncodedQuery=fragment
+            guard parts.queryItems?.first(where:{$0.name=="state"})?.value==state,
+                  let t=parts.queryItems?.first(where:{$0.name=="access_token"})?.value,!t.isEmpty else { return }
+            done=true
+            callback(t)
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                      decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-            check(navigationAction.request.url)
-            decisionHandler(.allow)
+            if navigationAction.targetFrame?.isMainFrame == true { check(navigationAction.request.url) }
+            decisionHandler(done ? .cancel : .allow)
         }
         func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) { check(webView.url) }
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) { check(webView.url) }
@@ -141,42 +147,50 @@ struct NowPlayingView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let cover = min(geo.size.width - 40, max(88, geo.size.height - 372), geo.size.height * 0.53) * look.scale
-            ZStack {
-                backdrop(geo.size)
-                if !quiet {
-                    layout(cover).transition(.opacity.combined(with:.offset(y:18)))
+            let cover = min(geo.size.width - 40, max(66, geo.size.height - 416)) * look.scale
+            Group {
+                if quiet {
+                    Color.clear.contentShape(Rectangle()).onTapGesture { quiet=false }
+                        .accessibilityLabel("Показать управление").accessibilityAddTraits(.isButton)
+                } else {
+                    layout(cover).transition(.opacity.combined(with:.offset(y:12)))
                 }
-            }.frame(width:geo.size.width,height:geo.size.height)
+            }
+            .frame(width:geo.size.width,height:geo.size.height)
+            .background { backdrop.ignoresSafeArea().allowsHitTesting(false) }
             .contentShape(Rectangle())
-            .onTapGesture { if quiet { quiet=false } }
-            .simultaneousGesture(DragGesture(minimumDistance:55).onEnded { v in
-                guard !dragging && !lyrics else { return }
-                if abs(v.translation.width)>abs(v.translation.height) {
-                    if v.startLocation.y < geo.size.height-247 { v.translation.width < 0 ? p.next() : p.prev() }
+            .simultaneousGesture(DragGesture(minimumDistance:50).onEnded { v in
+                guard !dragging, v.startLocation.y < geo.size.height-252 else { return }
+                if lyrics {
+                    if v.startLocation.y < 100 && v.translation.height>65 { lyrics=false }
+                } else if abs(v.translation.width)>abs(v.translation.height) {
+                    v.translation.width < 0 ? p.next() : p.prev()
                 } else if v.translation.height > 96 { p.fullPlayer=false }
                 else if v.translation.height < -85 { lyrics=true;quiet=false }
             })
-            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.35),value:quiet)
-            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.35),value:lyrics)
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.3),value:quiet)
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.3),value:lyrics)
         }
     }
-    @ViewBuilder private func backdrop(_ size:CGSize) -> some View {
-        ZStack {
-            Color(white:0.04)
-            if look.layout=="poster" || quiet {
-                if let image=p.coverImage {
-                    Image(uiImage:image).resizable().scaledToFill().frame(width:size.width,height:size.height+140).clipped()
-                        .id(p.current?.id).transition(.opacity)
-                } else { Aurora() }
-                if !quiet {
-                    Color.black.opacity(lyrics ? 0.6 : look.dim*0.5)
-                    LinearGradient(colors:[.black.opacity(0.24),.clear,.black.opacity(0.88)],startPoint:.top,endPoint:.bottom)
-                }
-            } else if look.layout=="gradient" { Aurora() }
-        }.frame(width:size.width,height:size.height+140).ignoresSafeArea()
-            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.6),value:p.current?.id)
+    private var backdrop: some View {
+        GeometryReader { geo in
+            ZStack {
+                Color(white:0.04)
+                if look.layout=="poster" || quiet {
+                    if let image=p.coverImage {
+                        Image(uiImage:image).resizable().scaledToFill()
+                            .frame(width:geo.size.width,height:geo.size.height).clipped()
+                            .id(p.current?.id).transition(.opacity)
+                    } else { Aurora() }
+                    if !quiet {
+                        Color.black.opacity(lyrics ? 0.65 : look.dim*0.52)
+                        LinearGradient(colors:[.black.opacity(0.52),.clear,.black.opacity(0.78),.black.opacity(0.97)],startPoint:.top,endPoint:.bottom)
+                    }
+                } else if look.layout=="gradient" { Aurora() }
+            }.frame(width:geo.size.width,height:geo.size.height).clipped()
+        }.animation(reduce || !look.motion ? nil : .easeInOut(duration:0.45),value:p.current?.id)
     }
+    @State private var dj = false
     private func layout(_ cover:CGFloat) -> some View {
             VStack(spacing: 10) {
                 HStack {
@@ -185,6 +199,7 @@ struct NowPlayingView: View {
                     Text(look.source ? badge : "ECHO").font(.caption.bold()).tracking(1.6).textCase(.uppercase)
                     Spacer()
                     Menu {
+                        Button("DJ-режим") { dj = true }
                         Button("Оформление") { customize = true }
                         Button("Скрыть управление") { quiet = true }
                         if let t=p.current { AddToMix(track:t) }
@@ -196,8 +211,8 @@ struct NowPlayingView: View {
                     }
                 }
                 if lyrics {
-                    titles
-                    Lyrics().frame(maxHeight: .infinity)
+                    titles.layoutPriority(1)
+                    Lyrics().frame(maxHeight: .infinity).clipped()
                 } else {
                     Spacer(minLength: 0)
                     if look.artwork && look.layout != "poster" { coverView(cover)
@@ -208,13 +223,14 @@ struct NowPlayingView: View {
                     Spacer(minLength: 0)
                     titles
                 }
-                seekBar
-                controls.padding(.vertical,14).padding(.horizontal,10)
+                seekBar.fixedSize(horizontal:false,vertical:true)
+                controls.padding(.vertical,9).padding(.horizontal,10)
                     .background(Color.white.opacity(0.055+look.panel*0.16),in:RoundedRectangle(cornerRadius:29,style:.continuous))
-                tools
+                tools.fixedSize(horizontal:false,vertical:true)
             }
-            .padding(.horizontal, 22).padding(.bottom, 10)
+            .padding(.horizontal, 18).padding(.vertical, 6)
             .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.4),value:p.current?.id)
+            .sheet(isPresented:$dj) { DJView() }
             .sheet(isPresented:$customize) { NavigationStack { AppearanceView() } }
             .sheet(isPresented: $showQueue) {
                 NavigationStack { QueueView() }.presentationDragIndicator(.visible)
@@ -223,7 +239,7 @@ struct NowPlayingView: View {
     private var tools: some View {
         HStack(spacing:0) {
             ctl(lyrics ? "photo" : "text.quote",on:lyrics) { lyrics.toggle() }.accessibilityLabel("Текст песни")
-            ctl("slider.horizontal.3") { customize = true }.accessibilityLabel("Оформление")
+            Button { dj=true } label: { Text("DJ").font(.headline.bold()).frame(maxWidth:.infinity,minHeight:44) }.accessibilityLabel("DJ-режим")
             Menu {
                 ForEach([15,30,45,60],id:\.self) { m in Button("Через "+String(m)+" мин"){p.sleepAfter(m)} }
                 if p.sleepUntil != nil { Button("Отменить"){p.sleepAfter(0)} }
@@ -265,14 +281,14 @@ struct NowPlayingView: View {
 
     private var titles: some View {
         HStack(alignment:.center) {
-            if look.centered { Spacer(minLength:40) }
+            if look.centered { Color.clear.frame(width:40,height:1) }
             VStack(alignment:look.centered ? .center : .leading,spacing:5) {
                 Text(p.current?.title ?? "Echo Player")
                     .font(.system(size: look.titleSize, weight: .bold, design: look.rounded ? .rounded : .default)).lineLimit(1)
                 Text(p.current == nil ? "Запустите Орбиту" : (p.current?.artist ?? ""))
-                    .font(.system(size: 17)).foregroundColor(.white.opacity(0.55)).lineLimit(1)
-            }
-            Spacer()
+                    .font(.system(size: 17)).foregroundColor(.white.opacity(0.72)).lineLimit(1)
+            }.frame(maxWidth:.infinity,alignment:look.centered ? .center : .leading)
+            if !look.centered { Spacer() }
             if let t = p.current, !t.independent {
                 Button {
                     if p.user == nil { p.fullPlayer = false; p.showLogin = true }
@@ -283,15 +299,16 @@ struct NowPlayingView: View {
                         .foregroundColor(p.liked.contains(t.id) ? Color(hex:look.accent) : .white)
                         .frame(width:40,height:40)
                 }
-            }
-        }
+            } else if look.centered { Color.clear.frame(width:40,height:1) }
+        }.frame(minHeight:52)
     }
 
     private var seekBar: some View {
         VStack(spacing: 2) {
-            Slider(value: Binding(get: { dragging ? dragValue : p.position },
+            Slider(value: Binding(get: { min(max(p.duration,1),max(0,dragging ? dragValue : p.position)) },
                                   set: { dragValue = $0 }),
                    in: 0...max(p.duration, 1)) { editing in
+                if editing { dragValue=p.position }
                 dragging = editing
                 if !editing { p.seek(to: dragValue) }
             }
@@ -534,6 +551,7 @@ struct LibraryView: View {
         NavigationStack {
             List {
                 Section("Моя музыка") {
+                    NavigationLink { DJView() } label: { Label("DJ-режим", systemImage:"slider.horizontal.3") }
                     NavigationLink { MyMixes() } label: { Label("Мои плейлисты",systemImage:"square.grid.2x2") }
                     NavigationLink { Hub("catalog") } label: { Label("Релизы Echo",systemImage:"music.note") }
                     NavigationLink { ServicesView() } label: { Label("Сервисы", systemImage: "headphones") }
@@ -791,6 +809,7 @@ struct SettingsView: View {
         Form {
                 Section { NavigationLink("Плеер и текст песен") { AppearanceView() } }
                 Section("Звук") {
+                    FadeControl()
                     Picker("Качество потока", selection: $p.quality) {
                         Text("Высокое").tag("high")
                         Text("Экономное").tag("low")

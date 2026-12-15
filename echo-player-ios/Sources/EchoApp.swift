@@ -13,7 +13,7 @@ struct EchoApp: App {
                 .environmentObject(player)
                 .environmentObject(look).environmentObject(community)
                 .preferredColorScheme(.dark)
-                .task { await player.bootstrap() }
+                .task { await player.bootstrap(session:community.token) }
         }
     }
 }

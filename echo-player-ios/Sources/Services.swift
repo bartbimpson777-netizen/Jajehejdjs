@@ -13,6 +13,7 @@ struct ServicesView: View {
                     Button("Выйти",role:.destructive) { p.logout() }
                 } else { Button("Войти через Яндекс") { p.showLogin = true } }
             }
+            NavigationLink("Spotify, YouTube Music, SoundCloud и Deezer") { Hub("services") }
             Section("Apple Music") {
                 Button("Разрешить доступ к медиатеке") {
                     MPMediaLibrary.requestAuthorization { status in
@@ -38,7 +39,6 @@ struct ServicesView: View {
                     }
                 }
             }
-            NavigationLink("Spotify и YouTube Music") { Hub("services") }
         }.navigationTitle("Сервисы")
     }
 }

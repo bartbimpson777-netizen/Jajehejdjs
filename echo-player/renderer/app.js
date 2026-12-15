@@ -21,7 +21,106 @@ const S = {
   tab: 'media', section: 'player', prevSection: 'player', view: 'player', navTok: 0, searchTok: 0,
 };
 const P = { token: 0, hls: null, started: false, back: [], errors: 0, netRetry: 0, lastSec: -1, seekDrag: false };
-const audio = $('#audio');
+let audio = $('#audio');
+let spare = new Audio();
+spare.preload='auto';
+const onMain=(event,listener)=>{
+  for (const deck of [audio,spare])deck.addEventListener(event,e=>{if(deck===audio)listener(e)});
+};
+let standby=null, fadeTimer;
+let fadeSeconds=load('echo.crossfade',5);
+function cancelStandby(){
+  standby?.hls?.destroy();
+  standby=null;
+  spare.pause();
+  spare.removeAttribute('src');
+  spare.load();
+  audio.volume=S.settings.volume;
+}
+async function sourceFor(t){
+  if(t.source==='local')return {url:t.url,kind:'file'};
+  if(t.source==='echo'&&/^echo:[a-f0-9]{64}$/.test(t.id))return {url:'https://echo-music-bart.roamingchime16.chatgpt.site/media/'+t.id.slice(5),kind:'file'};
+  if(t.source!=='ym'||!S.user)throw Error('Войдите в Яндекс Музыку');
+  return resolveYm(t);
+}
+function upcoming(){
+  if(S.repeat==='one'||S.queue.length<2)return -1;
+  if(S.shuffle&&S.mode!=='wave'){
+    if(standby&&standby.i!==S.index&&S.queue[standby.i]===standby.t)return standby.i;
+    const random=Math.floor(Math.random()*(S.queue.length-1));
+    return random>=S.index?random+1:random;
+  }
+  if(S.index+1<S.queue.length)return S.index+1;
+  return S.repeat==='all'&&S.mode!=='wave'?0:-1;
+}
+async function prepareNext(slot){
+  const src=await sourceFor(slot.t);
+  if(slot!==standby)return;
+  spare.volume=0;
+  if(src.kind==='hls'){
+    const Hls=await loadHls();
+    if(slot!==standby)return;
+    if(Hls?.isSupported()){
+      const h=slot.hls=new Hls({enableWorker:false,maxBufferLength:18});
+      h.on(Hls.Events.ERROR,(_,err)=>{if(err.fatal&&standby===slot)slot.failed=true});
+      h.attachMedia(spare);h.loadSource(src.url);
+      return;
+    }
+  }
+  spare.src=src.url;
+  spare.load();
+}
+function fadeTick(){
+  if(!cur()||audio.paused||!P.started||audio.seeking||!dur())return;
+  const left=(dur()-audio.currentTime)/audio.playbackRate;
+  const i=upcoming();
+  if(standby&&(standby.i!==i||S.queue[i]!==standby.t))cancelStandby();
+  if(i<0||left>fadeSeconds+15)return;
+  if(!standby){
+    const slot=standby={i,t:S.queue[i]};
+    prepareNext(slot).catch(()=>{slot.failed=true});
+    return;
+  }
+  if(standby.failed||spare.readyState<2||audio.readyState<2)return;
+  const span=Math.min(fadeSeconds,0.45*Math.min(dur(),spare.duration||dur())/audio.playbackRate);
+  if(!span||left>span)return;
+  spare.muted=audio.muted;
+  spare.playbackRate=audio.playbackRate;
+  if(spare.paused&&!standby.starting){
+    const slot=standby;
+    slot.starting=true;
+    spare.play().catch(e=>{if(e.name!=='AbortError')slot.failed=true}).finally(()=>slot.starting=false);
+  }
+  if(spare.currentTime<=0)return;
+  const angle=Math.min(1,Math.max(0,1-left/span))*Math.PI/2;
+  audio.volume=S.settings.volume*Math.cos(angle);
+  spare.volume=S.settings.volume*Math.sin(angle);
+}
+function promoteStandby(){
+  if(!standby||standby.failed||spare.error||spare.readyState<2||standby.i!==upcoming()||standby.t!==S.queue[standby.i])return false;
+  const slot=standby;
+  standby=null;
+  const rate=audio.playbackRate;
+  [audio,spare]=[spare,audio];
+  P.hls?.destroy();
+  P.hls=slot.hls||null;
+  if(P.hls)P.hls.on(window.Hls.Events.ERROR,(_,e)=>{if(e.fatal&&P.hls===slot.hls)next(true)});
+  P.back.push(S.index);
+  S.index=slot.i;P.started=false;P.lastSec=-1;
+  cancelStandby();
+  audio.muted=!!S.settings.muted;
+  audio.playbackRate=rate;
+  const token=++P.token;
+  renderTrack(cur(),token);markCurrent();
+  if(audio.paused)audio.play().catch(()=>{if(P.token===token)playIndex(slot.i)});
+  else audio.dispatchEvent(new Event('playing'));
+  return true;
+}
+onMain('playing',()=>{clearInterval(fadeTimer);fadeTimer=setInterval(fadeTick,40)});
+onMain('pause',()=>{clearInterval(fadeTimer);spare.pause()});
+onMain('waiting',()=>spare.pause());
+onMain('seeking',cancelStandby);
+
 const cur = () => S.queue[S.index] || null;
 // трек можно играть: доступен в Яндексе или включена замена через SoundCloud
 const canPlay = (t) => t.available !== false || (t.source === 'ym' && S.settings.scFallback);
@@ -121,15 +220,13 @@ async function playIndex(i) {
   const t = S.queue[i];
   if (!t) return;
   finalize(false);
+  cancelStandby();audio.pause();
   const token = ++P.token;
   S.index = i; P.started = false; P.lastSec = -1;
   renderTrack(t, token);
   markCurrent();
   try {
-    let src;
-    if (t.source === 'local') src = { url: t.url, kind: 'file' };
-    else if (t.source === 'echo' && /^echo:[a-f0-9]{64}$/.test(t.id)) src = {url:'https://echo-music-bart.roamingchime16.chatgpt.site/media/'+t.id.slice(5),kind:'file'};
-    else src = await resolveYm(t);
+    const src=await sourceFor(t);
     if (token !== P.token) return;
     if (t._via === 'sc') $('#badge').textContent = (S.mode === 'wave' ? 'Орбита · ' : '') + 'SoundCloud (замена)';
     await setSource(src);
@@ -202,6 +299,7 @@ function toggleShuffle() {
 }
 function toggleRepeat() { S.repeat = { off: 'all', all: 'one', one: 'off' }[S.repeat]; updateModeButtons(); }
 function updateModeButtons() {
+  if(standby)cancelStandby();
   $('#btnShuffle').classList.toggle('on', S.shuffle && S.mode !== 'wave');
   $('#btnRepeat').classList.toggle('on', S.repeat !== 'off');
   $('#btnRepeat').innerHTML = ic(S.repeat === 'one' ? 'repeat-one' : 'repeat');
@@ -252,7 +350,7 @@ function startDefault() {
 }
 
 // события audio
-audio.addEventListener('playing', () => {
+onMain('playing', () => {
   P.errors = 0;
   $('#btnPlay').innerHTML = ic('pause');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'playing';
@@ -267,14 +365,14 @@ audio.addEventListener('playing', () => {
     }
   }
 });
-audio.addEventListener('pause', () => {
+onMain('pause', () => {
   $('#btnPlay').innerHTML = ic('play');
   if ('mediaSession' in navigator) navigator.mediaSession.playbackState = 'paused';
 });
-audio.addEventListener('ended', () => { finalize(true); next(true); });
-audio.addEventListener('loadedmetadata', () => { $('#tDur').textContent = fmt(dur()); updatePosition(); });
-audio.addEventListener('seeked', updatePosition);
-audio.addEventListener('timeupdate', () => {
+onMain('ended', () => { finalize(true); if(!promoteStandby())next(true); });
+onMain('loadedmetadata', () => { $('#tDur').textContent = fmt(dur()); updatePosition(); });
+onMain('seeked', updatePosition);
+onMain('timeupdate', () => {
   if (P.seekDrag) return;
   const sec = Math.floor(audio.currentTime);
   if (sec === P.lastSec) return; // обновляем раз в секунду — экономим CPU
@@ -286,7 +384,7 @@ audio.addEventListener('timeupdate', () => {
 });
 function dur() { const t = cur(); return isFinite(audio.duration) && audio.duration > 0 ? audio.duration : (t ? t.duration : 0); }
 function updatePosition() {
-  try { if (isFinite(audio.duration)) navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: 1 }); } catch { /* ignore */ }
+  try { if (isFinite(audio.duration)) navigator.mediaSession.setPositionState({ duration: audio.duration, position: audio.currentTime, playbackRate: audio.playbackRate }); } catch { /* ignore */ }
 }
 
 // ---------------------------------------------------------------- отрисовка трека
@@ -387,14 +485,34 @@ async function doLogin() {
   toast('Открываю окно входа Яндекса…');
   try {
     const r = await api.auth.login();
-    if (r.loggedIn) { setUser(r); toast('Вы вошли как ' + (r.name || r.login)); loadLiked(); return true; }
+    if (r.loggedIn) { clearAccount();setUser(r); toast('Вы вошли как ' + (r.name || r.login)); loadLiked(); return true; }
     if (!r.cancelled) toast('Не удалось войти' + (r.error ? ': ' + r.error : ''));
   } catch (e) { toast(errMsg(e)); }
   return false;
 }
+function clearAccount(switching=false){
+  ++P.token; ++S.searchTok; ++S.navTok;
+  cancelStandby();
+  P.hls?.destroy(); P.hls=null;
+  audio.pause();audio.removeAttribute('src');audio.load();
+  S.mode='normal';S.queue=[];S.index=-1;P.back=[];P.started=false;
+  S.wave={station:'user:onyourwave',batchId:null,p:null};
+  recommended=[];S.liked.clear();S.stations=null;
+  setUser(null);updateLikeBtn();
+  $('#cover').removeAttribute('src');
+  $('#miniTrack').replaceChildren();
+  $('#q').value='';$('#results').replaceChildren();
+  if ('mediaSession' in navigator)navigator.mediaSession.metadata=null;
+  if(switching){
+    S.history=[];queries=[];
+    clearTimeout(addHistory.t);
+    for(const key of ['echo.history','echo.queries','echo.station'])localStorage.removeItem(key);
+  }
+  importJob?.abort();
+}
 async function doLogout() {
   recommended = [];
-  await api.auth.logout(); setUser(null); S.liked = new Set(); S.stations = null; updateLikeBtn();
+  clearAccount();await api.auth.logout();
   toast('Вы вышли из аккаунта');
   if (['favorites', 'playlists', 'settings', 'wave'].includes(S.section)) go(S.section);
 }
@@ -920,7 +1038,7 @@ function activateSel() {
 const SECTION_KEYS = { 1: 'player', 2: 'wave', 3: 'queue', 4: 'history', 5: 'favorites', 6: 'settings' };
 
 document.addEventListener('keydown', (e) => {
-  if ($('#drawer').open || $('#welcome').open) return;
+  if ($('#drawer').open || $('#welcome').open || $('#mixer').open) return;
   const typing = ['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName);
   if (e.key === 'Escape') {
     if(document.body.classList.contains('quiet')){document.body.classList.remove('quiet');return}
@@ -1015,7 +1133,7 @@ function syncTransport() {
   $('#miniPlay').innerHTML = ic(playing ? 'pause' : 'play');
   if (t) $('#miniTrack').innerHTML = thumbHtml(t) + '<span>' + esc(t.title) + ' · ' + esc(t.artist) + '</span>';
 }
-for (const event of ['playing','pause','ended']) audio.addEventListener(event, syncTransport);
+for (const event of ['playing','pause','ended']) onMain(event, syncTransport);
 $('#miniTrack').onclick = () => { S.tab = 'media'; renderTabs(); go('player'); };
 $('#miniPlay').onclick = togglePlay;
 $('#miniPrev').onclick = prev;
@@ -1061,8 +1179,8 @@ function lyricPosition() {
     next?.classList.add('lit');
   }
 }
-audio.addEventListener('playing',lyricLoop);
-audio.addEventListener('pause',lyricPosition);
+onMain('playing',lyricLoop);
+onMain('pause',lyricPosition);
 async function loadLyrics() {
   const t = cur(), box = $('#lyrics');
   lyricJob?.abort();
@@ -1100,7 +1218,7 @@ $('#lyricsToggle').onclick = () => {
   $('#lyricsToggle').textContent = lyricsOpen ? 'Скрыть текст' : 'Текст';
   if (lyricsOpen) loadLyrics(); else lyricJob?.abort();
 };
-audio.addEventListener('timeupdate', () => {
+onMain('timeupdate', () => {
   $('#mini').style.setProperty('--progress', (dur() ? 100 * audio.currentTime / dur() : 0) + '%');
   lyricPosition();
 });
@@ -1183,5 +1301,6 @@ $('#mixes').onclick = e => {
   go('wave');
   try { S.sc = await api.sc('status'); } catch { S.sc = null; }
   try { S.local = await api.local.list(); if (S.view === 'wave') drawPicks(); } catch { S.local = []; }
-  try { const st = await api.auth.status(); setUser(st); if (st.loggedIn) { loadLiked(); if (S.view === 'wave') openWave(); } } catch { setUser(null); }
+  const initial=P.token;
+  try { const st = await api.auth.status(); if(initial!==P.token)return; setUser(st); if (st.loggedIn) { loadLiked(); if (S.view === 'wave') openWave(); } } catch { setUser(null); }
 })();

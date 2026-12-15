@@ -27,7 +27,7 @@ struct MyMixes: View {
                 Button("Создать") { p.mixes.insert(Mix(title:name,tracks:[]),at:0); name = "" }.disabled(name.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty)
             }
             NavigationLink { ImportView() } label: { Label("Перенести плейлист",systemImage:"square.and.arrow.down") }
-            NavigationLink { Hub("services") } label: { Label("Spotify и YouTube Music",systemImage:"headphones") }
+            NavigationLink { Hub("services") } label: { Label("Из подключённых сервисов",systemImage:"headphones") }
             ForEach($p.mixes) { $mix in
                 NavigationLink { MixDetail(mix:$mix) } label: {
                     HStack { CoverView(url:mix.tracks.first?.cover,size:58,radius:12)

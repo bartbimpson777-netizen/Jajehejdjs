@@ -149,7 +149,7 @@ struct Hub: View {
         case "ready":
             web = view
             view.callAsyncJavaScript("echoHub.open(route,token,song,share)",arguments:["route":route,"token":c.token,"song":playable,"share":c.sharing],in:nil,in:.page,completionHandler:nil)
-        case "session": c.save(s)
+        case "session": p.switchAccount(s); c.save(s)
         case "sharing": c.sharing = value as? Bool ?? false
         case "avatar": c.avatar = s
         case "settings": settings = true
@@ -160,7 +160,7 @@ struct Hub: View {
             importing = true
         case "pause": p.pause()
         case "url":
-            if let url=URL(string:s),url.scheme=="https",["accounts.spotify.com","accounts.google.com"].contains(url.host ?? "") { UIApplication.shared.open(url) }
+            if let url=URL(string:s),url.scheme=="https",["accounts.spotify.com","accounts.google.com","secure.soundcloud.com","connect.deezer.com"].contains(url.host ?? "") { UIApplication.shared.open(url) }
         case "play":
             guard let id=Json.str(obj["id"]),let artist=Json.str(obj["artist"]),let title=Json.str(obj["title"]) else { return }
             if EchoSong.audioURL(id) != nil {

@@ -144,8 +144,8 @@
     if(token&&(sharing||clear))call('/presence',{song:sharing&&!audio.paused?track():null}).catch(()=>{});
   }
   setInterval(presence,40000);
-  audio.addEventListener('pause',()=>presence());
-  audio.addEventListener('playing',()=>{
+  onMain('pause',()=>presence());
+  onMain('playing',()=>{
     audio.playbackRate=rate;
     presence();
     if(cur()?.source==='echo'&&token)call('/played',{id:cur().id}).catch(()=>{});
@@ -162,6 +162,7 @@
     try{
       switch(action){
         case 'session':
+          if(token!==value){ clearAccount(true); }
           token=value;sharing=false;save('echo.broadcast',false);
           await api.echoSession?.(value);break;
         case 'avatar':
@@ -244,24 +245,27 @@
   };
   const intro=$('#welcome');
   function finish(dest){
-    save('echo.setup5',true);intro.close();
+    save('echo.setup6',true);intro.close();
     if(dest==='profile')hub('profile');
+    if(dest==='yandex')doLogin().then(ok=>{if(ok)go('wave')});
+    if(['deezer','spotify','youtube','soundcloud'].includes(dest))hub('services:'+dest);
     if(dest==='import')setTab('library');
   }
   function welcome(step=0){
-    const titles=['Это Echo','Твой плеер','С чего начнём?'];
-    const copy=['Собирай музыку, открывай новые релизы и делись треками с друзьями.','Выбери вид и цвет. Всё можно изменить позже.','Слушай музыку или создай профиль, чтобы найти друзей.'];
+    const titles=['Это Echo','Твой плеер','Твоя музыка'];
+    const copy=['Собирай музыку, открывай новые релизы и делись треками с друзьями.','Выбери вид и цвет. Всё можно изменить позже.','Выбери сервис. Чтобы сохранить подключение, сначала войди в Echo.'];
     intro.innerHTML=`<article><div class="steps">${[0,1,2].map(n=>'<i class="'+(step===n?'chosen':'')+'"></i>').join('')}</div>
-      <div class="demo ${step===1?theme.layout:'brand'}"><img src="brand.png" alt="Echo">${step===1?'<div>'+ic('prev')+ic('play')+ic('next')+'</div>':''}</div>
+      <div ${step===2?'hidden':''} class="demo ${step===1?theme.layout:'brand'}"><img src="brand.png" alt="Echo">${step===1?'<div>'+ic('prev')+ic('play')+ic('next')+'</div>':''}</div>
       <h2>${titles[step]}</h2><p>${copy[step]}</p>
       ${step===1?'<div class="choices">'+['card','poster','gradient'].map((m,i)=>'<button data-layout="'+m+'" aria-pressed="'+(theme.layout===m)+'">'+['Карточка','Постер','Градиент'][i]+'</button>').join('')+'</div><div class="choices">'+palettes.map(([a,b],i)=>'<button aria-label="Палитра '+(i+1)+'" style="background:linear-gradient(120deg,'+a+','+b+')" data-tone="'+i+'"></button>').join('')+'</div>':''}
-      ${step===2?action('join','Войти или создать аккаунт')+action('bring','Перенести плейлист'):''}
+      ${step===2?action('join','Мой аккаунт Echo')+Object.entries({yandex:'Яндекс Музыка',spotify:'Spotify',youtube:'YouTube Music',soundcloud:'SoundCloud',deezer:'Deezer'}).map(([v,n])=>action('join-'+v,n)).join('')+action('bring','Перенести из файла'):''}
       ${primary('continue',step===2?'На главную':'Продолжить')}
       <button id="skip">${step?'Назад':'Пропустить'}</button></article>`;
     if(!intro.open)intro.showModal();
     $('#skip').onclick=()=>step?welcome(step-1):finish();
     $('#continue').onclick=()=>step===2?finish():welcome(step+1);
     if(step===2){
+      intro.querySelectorAll('[id^=join-]').forEach(bt=>bt.onclick=()=>finish(bt.id.slice(5)));
       $('#join').onclick=()=>finish('profile');
       $('#bring').onclick=()=>finish('import');
     }
@@ -275,5 +279,5 @@
     });
   }
   intro.oncancel=()=>finish();
-  if(!load('echo.setup5',false))welcome();
+  if(!load('echo.setup6',false))welcome();
 })();

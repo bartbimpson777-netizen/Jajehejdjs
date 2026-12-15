@@ -133,7 +133,7 @@ struct Lyrics: View {
             url.queryItems = [URLQueryItem(name:"artist_name", value:t.artist), URLQueryItem(name:"track_name", value:t.title),
                               URLQueryItem(name:"album_name", value:t.album), URLQueryItem(name:"duration", value:String(Int(t.duration.rounded())))]
             do {
-                let (data, _) = try await URLSession.shared.data(from: url.url!)
+                let (data, _) = try await URLSession.shared.data(for: URLRequest(url:url.url!,timeoutInterval:8))
                 let json = Json.dict(try JSONSerialization.jsonObject(with: data))
                 try Task.checkCancellation()
                 let parsed = LyricLine.parse(Json.str(json["syncedLyrics"]) ?? "")

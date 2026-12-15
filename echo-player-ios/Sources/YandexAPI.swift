@@ -12,7 +12,15 @@ final class YandexAPI {
     private let signKey = "p93jhgh689SBReK6ghtw62"            // FRAGILE: HMAC-ключ download-info
     private let legacySalt = "XGRlBW9FXlekgbPrRHuSiA"          // FRAGILE: старый get-mp3 (MD5)
 
-    var token: String?
+    private let network: URLSession = {
+        let config = URLSessionConfiguration.ephemeral
+        config.httpShouldSetCookies = false
+        config.httpCookieStorage = nil
+        config.urlCache = nil
+        return URLSession(configuration:config)
+    }()
+    private var generation = UUID()
+    var token: String? { didSet { generation=UUID();uid=nil;stationFrom.removeAll() } }
     var uid: String?
     private var stationFrom: [String: String] = [:]
 
@@ -28,7 +36,8 @@ final class YandexAPI {
         req.httpMethod = method
         req.setValue(clientHeader, forHTTPHeaderField: "X-Yandex-Music-Client")
         req.setValue("ru", forHTTPHeaderField: "Accept-Language")
-        if let t = token { req.setValue("OAuth \(t)", forHTTPHeaderField: "Authorization") }
+        let initial=generation
+        if let t = token, url.scheme=="https", url.host=="api.music.yandex.net" { req.setValue("OAuth \(t)", forHTTPHeaderField: "Authorization") }
         if let form = form {
             req.httpBody = form.map { "\(urlEncode($0.key))=\(urlEncode($0.value))" }.joined(separator: "&").data(using: .utf8)
             req.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
@@ -36,7 +45,8 @@ final class YandexAPI {
             req.httpBody = try JSONSerialization.data(withJSONObject: json)
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         }
-        let (data, resp) = try await URLSession.shared.data(for: req)
+        let (data, resp) = try await network.data(for: req)
+        guard initial==generation else { throw CancellationError() }
         let status = (resp as? HTTPURLResponse)?.statusCode ?? 0
         let obj = try? JSONSerialization.jsonObject(with: data)
         if !(200..<300).contains(status) {
@@ -53,7 +63,8 @@ final class YandexAPI {
     func status() async throws -> UserInfo {
         let r = Json.dict(try await request("/account/status"))
         let a = Json.dict(r["account"])
-        uid = Json.str(a["uid"])
+        guard let id=Json.str(a["uid"]), !id.isEmpty, id != "0",token != nil else { throw APIError(message:"Выберите свой аккаунт Яндекса",status:401) }
+        uid = id
         let plus = (Json.dict(r["plus"])["hasPlus"] as? Bool) ?? false
         let login = Json.str(a["login"]) ?? ""
         return UserInfo(uid: uid ?? "", login: login,
