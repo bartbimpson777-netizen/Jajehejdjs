@@ -650,28 +650,43 @@ struct SearchView: View {
     @AppStorage("echo.smart") private var smart = true
     private var query: String { text.trimmingCharacters(in:.whitespacesAndNewlines) }
 
+    private var searchKey: [String] {
+        let user = p.user?.uid ?? ""
+        return [query, String(smart), user, String(p.releases.count)]
+    }
+
     var body: some View {
         NavigationStack {
             VStack(spacing:12) {
-                HStack {
-                    Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Трек, артист или альбом",text:$text)
-                        .submitLabel(.search).onSubmit { remember() }
-                    if !text.isEmpty {
-                        Button { text = "" } label: { Image(systemName:"xmark.circle.fill") }
-                    }
-                    Button { smart.toggle() } label: {
-                        Image(systemName:"sparkles").foregroundColor(smart ? Color(hex:look.accent) : .secondary)
-                    }.accessibilityLabel(smart ? "Отключить похожие песни" : "Включить похожие песни")
-                }.padding(15).surface(18).padding(.horizontal)
-                if query.isEmpty { recents }
-                else if p.user == nil && result.tracks.isEmpty && !busy { LoginPrompt(text:"В Echo совпадений нет. Войдите для поиска по Яндекс Музыке") }
-                else if busy { ProgressView().frame(maxHeight:.infinity) }
-                else { results }
-            }.navigationTitle("Поиск").miniPlayerInset()
-                .task(id:query+"|"+String(p.releases.count)+"|"+String(smart)+"|"+(p.user?.uid ?? "")) { await search() }
-                .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.25),value:suggestions)
+                searchBar
+                searchContent
+            }
+            .navigationTitle("Поиск")
+            .miniPlayerInset()
+            .task(id:searchKey) { await search() }
+            .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.25),value:suggestions)
         }
+    }
+
+    private var searchBar: some View {
+        HStack {
+            Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
+            TextField("Трек, артист или альбом",text:$text)
+                .submitLabel(.search).onSubmit { remember() }
+            if !text.isEmpty {
+                Button { text = "" } label: { Image(systemName:"xmark.circle.fill") }
+            }
+            Button { smart.toggle() } label: {
+                Image(systemName:"sparkles").foregroundColor(smart ? Color(hex:look.accent) : .secondary)
+            }.accessibilityLabel(smart ? "Отключить похожие песни" : "Включить похожие песни")
+        }.padding(15).surface(18).padding(.horizontal)
+    }
+
+    @ViewBuilder private var searchContent: some View {
+        if query.isEmpty { recents }
+        else if p.user == nil && result.tracks.isEmpty && !busy { LoginPrompt(text:"В Echo совпадений нет. Войдите для поиска по Яндекс Музыке") }
+        else if busy { ProgressView().frame(maxHeight:.infinity) }
+        else { results }
     }
 
     @ViewBuilder private var recents: some View {
