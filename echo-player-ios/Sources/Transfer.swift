@@ -19,6 +19,35 @@ enum Transfer {
         return result.map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
+    struct Playlist {
+        let title: String
+        let rows: [(String,String)]
+    }
+    static func spotify(_ input:String) -> [Playlist] {
+        guard let data=input.data(using:.utf8), let json=try? JSONSerialization.jsonObject(with:data) as? [String:Any] else { return [] }
+        var lists=Json.arr(json["playlists"])
+        if let tracks=json["tracks"] { lists.append(["name":"Любимые треки","items":tracks]) }
+        return lists.compactMap { list in
+            let rows:[(String,String)] = Json.arr(list["items"]).compactMap { item in
+                let t=item["track"] as? [String:Any] ?? item
+                guard let artist=Json.str(t["artistName"] ?? t["artist"]),let title=Json.str(t["trackName"] ?? t["track"]) else { return nil }
+                return (artist,title)
+            }
+            return rows.isEmpty ? nil : Playlist(title:Json.str(list["name"]) ?? "Spotify",rows:rows)
+        }
+    }
+
+    static func video(_ id:String) async -> (String,String)? {
+        guard id.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil else { return nil }
+        var url=URLComponents(string:"https://www.youtube.com/oembed")!
+        url.queryItems=[URLQueryItem(name:"url",value:"https://www.youtube.com/watch?v="+id), URLQueryItem(name:"format",value:"json")]
+        guard let (data,_) = try? await URLSession.shared.data(for:URLRequest(url:url.url!,timeoutInterval:8)),
+              let info=try? JSONSerialization.jsonObject(with:data) as? [String:Any],let title=Json.str(info["title"]) else { return nil }
+        if let parts=rows(title).first { return parts }
+        guard let artist=Json.str(info["author_name"]) else { return nil }
+        return (artist.replacingOccurrences(of:" - Topic",with:""),title)
+    }
+
     static func rows(_ text: String) -> [(String,String)] {
         let lines = text.split(whereSeparator: { $0.isNewline }).map(String.init)
         guard let first = lines.first else { return [] }
@@ -45,7 +74,7 @@ enum Transfer {
         value.lowercased().filter { $0.isLetter || $0.isNumber }
     }
 
-    static func read(_ text: String, api: YandexAPI, progress: @MainActor (Int,Int) -> Void) async throws -> ([Track], Int) {
+    static func read(_ text: String, selected:Int, api: YandexAPI, progress: @MainActor (Int,Int) -> Void) async throws -> ([Track], Int) {
         var songs = [(String,String)]()
         if let url = URL(string: text), url.scheme == "https", let host = url.host {
             let path = url.path.split(separator: "/").map(String.init)
@@ -65,12 +94,25 @@ enum Transfer {
                 songs += page.map { (Json.str(Json.dict($0["artist"])["name"]) ?? "", Json.str($0["title"]) ?? "") }
                 if result["next"] == nil || songs.count > 500 { break }
             }
-        } else { songs = rows(text) }
+        } else {
+            let lists=spotify(text)
+            let lines=text.split(whereSeparator: { $0.isNewline }).map { fields(String($0),separator:",").first ?? "" }
+            if lists.indices.contains(selected) {
+                songs=lists[selected].rows
+            } else if let i=lines.firstIndex(where:{ ["video id","идентификатор видео","идентификатор ролика","id видео"].contains($0.lowercased()) }) {
+                songs=lines.dropFirst(i+1).filter { $0.range(of:"^[A-Za-z0-9_-]{11}$",options:.regularExpression) != nil }.map { ("",$0) }
+            } else { songs = rows(text) }
+        }
         guard (1...500).contains(songs.count) else { throw APIError(message: "Нужно от 1 до 500 треков. Проверьте формат и доступность плейлиста.") }
         var found = [Track]()
-        for (i, song) in songs.enumerated() {
+        for (i, row) in songs.enumerated() {
             try Task.checkCancellation()
             await progress(i+1, songs.count)
+            var song=row
+            if row.0.isEmpty {
+                guard let found=await video(row.1) else { continue }
+                song=found
+            }
             let artist = normalized(String(song.0.split(separator: ";").first ?? ""))
             let title = normalized(song.1)
             let results = try await api.search(song.0 + " " + song.1)
@@ -88,6 +130,8 @@ struct ImportView: View {
     @Environment(\.dismiss) private var dismiss
     @State var name = ""
     @State var input = ""
+    @State private var lists = [Transfer.Playlist]()
+    @State private var selected = 0
     @State private var status = ""
     @State private var picking = false
     @State private var job: Task<Void,Never>?
@@ -97,9 +141,14 @@ struct ImportView: View {
             Section("Перенос в Echo") {
                 TextField("Название подборки", text: $name)
                 TextEditor(text: $input).frame(minHeight: 90).textInputAutocapitalization(.never).autocorrectionDisabled()
+                if lists.count>1 {
+                    Picker("Плейлист Spotify",selection:$selected) {
+                        ForEach(lists.indices,id:\.self) { i in Text(lists[i].title).tag(i) }
+                    }.onChange(of:selected) { i in if lists.indices.contains(i) { name=lists[i].title } }
+                }
                 Button("Выбрать файл") { picking = true }
             }.disabled(job != nil)
-            Text("Вставьте ссылку на открытый плейлист Deezer или Яндекс Музыки (/users/…/playlists/…), список «Исполнитель — Трек» или выберите CSV, TXT, M3U с EXTINF. Echo ищет совпадения в Яндекс Музыке и сохраняет их на этом устройстве.")
+            Text("Выберите JSON Spotify, CSV YouTube из Google Takeout или вставьте ссылку на открытый плейлист Deezer или Яндекс Музыки (/users/…/playlists/…), список «Исполнитель — Трек» или выберите CSV, TXT, M3U с EXTINF. Echo ищет совпадения в Яндекс Музыке и сохраняет их на этом устройстве.")
             if p.user == nil {
                 Button("Войти через Яндекс") { p.showLogin = true }
             } else if job != nil {
@@ -110,6 +159,11 @@ struct ImportView: View {
             if !status.isEmpty { Text(status) }
         }
         .navigationTitle("Импорт")
+        .onChange(of:input) { value in
+            lists = Transfer.spotify(value)
+            selected = 0
+            if let item=lists.first {name=item.title}
+        }
         .onDisappear { job?.cancel() }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.data]) { result in
             do {
@@ -128,7 +182,7 @@ struct ImportView: View {
         job = Task { @MainActor in
             defer { job = nil }
             do {
-                let (tracks, count) = try await Transfer.read(input.trimmingCharacters(in: .whitespacesAndNewlines), api: p.api) { i, n in
+                let (tracks, count) = try await Transfer.read(input.trimmingCharacters(in: .whitespacesAndNewlines), selected:selected, api: p.api) { i, n in
                     status = "Ищу треки · \(i) из \(n)"
                 }
                 try Task.checkCancellation()

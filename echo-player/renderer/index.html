@@ -157,10 +157,11 @@
       <div>
         <form id="importer" class="glass panel">
           <h4>Перенести плейлист</h4>
-          <small>Вставьте полную ссылку Deezer или Яндекс Музыки (/users/…/playlists/…), список треков или выберите CSV, TXT, M3U с EXTINF. Echo ищет совпадения в Яндекс Музыке и сохраняет их на этом устройстве.</small>
+          <small>Выберите JSON Spotify, CSV YouTube из Google Takeout, TXT или M3U. Можно вставить ссылку Яндекс Музыки или Deezer. Echo ищет совпадения в Яндекс Музыке.</small>
           <input id="mixName" placeholder="Название подборки">
           <textarea required id="mixInput" rows="4" placeholder="Ссылка или Исполнитель — Трек"></textarea>
-          <input type="file" id="mixFile" accept=".csv,.tsv,.txt,.m3u,.m3u8">
+          <input type="file" id="mixFile" accept=".csv,.tsv,.txt,.m3u,.m3u8,.json">
+          <select class="pill" id="pickMix" aria-label="Плейлист Spotify" hidden></select>
           <button class="pill glass" id="transfer">Перенести</button>
           <button type="button" class="pill" id="cancel" hidden>Отменить</button>
           <small id="progress" role="status"></small>

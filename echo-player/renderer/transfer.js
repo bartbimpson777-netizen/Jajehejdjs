@@ -10,6 +10,35 @@ function fields(line, sep) {
   return parts.map(s => s.trim());
 }
 
+function spotifyLists(text) {
+  if (!text.trimStart().startsWith('{')) return [];
+  let data;
+  try { data = JSON.parse(text); } catch { return []; }
+  const lists = Array.isArray(data?.playlists) ? data.playlists :
+    Array.isArray(data?.tracks) ? [{name:'Любимые треки',items:data.tracks}] : [];
+  return lists.filter(list=>Array.isArray(list?.items)).map(list=>({
+    title: String(list.name || 'Spotify'),
+    songs: list.items.flatMap(item=>{
+      const t = item?.track && typeof item.track === 'object' ? item.track : item;
+      const title = t?.trackName || t?.track, artist = t?.artistName || t?.artist;
+      return typeof title==='string' && typeof artist==='string' ? [[artist,title]] : [];
+    })
+  })).filter(list=>list.songs.length);
+}
+
+function youtubeIds(text) {
+  const lines=text.split(/\r\n?|\n/);
+  const title=lines.findIndex(line=>/^(video id|идентификатор видео|идентификатор ролика|id видео)$/i.test(fields(line,',')[0]));
+  if(title<0)return [];
+  return lines.slice(title+1).map(l=>fields(l,',')[0]).filter(v=>/^[\w-]{11}$/.test(v));
+}
+
+function videoSong(video) {
+  const parts=video?.title?.split(/ [—–-] /) || [];
+  const artist=parts.length>1 ? parts.shift() : (video?.author_name || '').replace(/ - Topic$/,'');
+  return [artist,parts.join(' - ')];
+}
+
 function parseSongs(input) {
   const rows = input.trim().split(/\r\n?|\n/);
   const sep = rows[0].includes('\t') ? '\t' : rows[0].includes(';') ? ';' : ',';
@@ -27,7 +56,7 @@ function parseSongs(input) {
 }
 
 const normalizeSong = s => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
-async function importTracks(input, ym, progress, signal) {
+async function importTracks(input, ym, progress, signal, selected=0, lookup=id=>window.api.youtubeInfo(id)) {
   let songs;
   if (input.startsWith('https://')) {
     const url = new URL(input);
@@ -52,12 +81,18 @@ async function importTracks(input, ym, progress, signal) {
       signal.throwIfAborted();
       if (!page.next) break;
     }
-  } else songs = parseSongs(input);
+  } else {
+    const ids=youtubeIds(input);
+    songs=ids.length ? ids.map(id=>[null,id]) : spotifyLists(input)[selected]?.songs || parseSongs(input);
+  }
   if (!songs.length || songs.length > 500) throw new Error('Нужно от 1 до 500 треков. Проверьте формат или доступность плейлиста.');
   const found = [];
-  for (const [i, [artist, title]] of songs.entries()) {
+  for (const [i, pair] of songs.entries()) {
     signal.throwIfAborted();
     progress(i + 1, songs.length);
+    const [artist,title]=pair[0]===null ? videoSong(await lookup(pair[1]).catch(()=>null)) : pair;
+    signal.throwIfAborted();
+    if (!artist || !title) continue;
     const { tracks } = await ym('search', artist + ' ' + title);
     const name = normalizeSong(artist.split(';')[0]);
     const track = tracks.find(t => name && normalizeSong(t.artist).includes(name) && normalizeSong(t.title) === normalizeSong(title));
@@ -73,4 +108,4 @@ function parseLrc(text) {
     return Array.from(row.matchAll(/\[(\d+):(\d+(?:\.\d+)?)\]/g), m => ({ time: +m[1]*60 + +m[2], words }));
   }).sort((a,b) => a.time - b.time);
 }
-if (typeof module !== 'undefined') module.exports = { parseLrc, parseSongs, importTracks };
+if (typeof module !== 'undefined') module.exports = { parseLrc, parseSongs, importTracks, spotifyLists, youtubeIds };

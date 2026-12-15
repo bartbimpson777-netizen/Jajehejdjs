@@ -182,7 +182,7 @@
         case 'url':await api.openService(value);break;
         case 'pause':audio.pause();break;
         case 'import':setTab('library');
-          if(value){$('#mixName').value=value.title;$('#mixInput').value=value.text}
+          if(value){$('#mixName').value=value.title;$('#mixInput').value=value.text;refreshImport()}
           $('#importer').scrollIntoView();break;
       }
     }catch(error){toast(errMsg(error))}

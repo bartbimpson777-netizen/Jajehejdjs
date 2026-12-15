@@ -632,14 +632,23 @@ async function openPlaylist(uid, kind, title) {
 const TYPE_RU = { activity: 'Занятие', mood: 'Настроение', genre: 'Жанр', epoch: 'Эпоха', local: 'Местное', personal: 'Для вас', author: 'Исполнители' };
 const defaultStation = 'user:onyourwave';
 const chosenStation = () => $('#stations').value || defaultStation;
-let recommended = [];
+let recommended = [], echoTracks = [];
+async function refreshCatalog() {
+  const base='https://echo-music-bart.roamingchime16.chatgpt.site';
+  try {
+    const response=await fetch(base+'/catalog',{signal:AbortSignal.timeout(8500)});
+    if (!response.ok) return;
+    echoTracks=(await response.json()).map(t=>({...t,album:'Echo',source:'echo',duration:0,available:true,cover:t.cover?base+'/media/'+t.cover:null}));
+    if (S.view==='wave') drawPicks();
+  } catch { /* Local music stays available offline. */ }
+}
 function shelf(tracks) {
   return '<div class="songShelf">'+tracks.map((t,i) =>
     '<button data-pick="'+i+'">'+thumbHtml(t)+'<b>'+esc(t.title)+'</b><span>'+esc(t.artist)+'</span></button>').join('')+'</div>';
 }
 function drawPicks() {
   const known = new Set([cur()?.id,...S.history.map(t => t.id)]);
-  const tracks = [...recommended,...mixes.flatMap(m => m.tracks),...S.local].filter(t => {
+  const tracks = [...recommended,...echoTracks,...mixes.flatMap(m => m.tracks),...S.local].filter(t => {
     if (known.has(t.id) || !canPlay(t)) return false;
     known.add(t.id);
     return true;
@@ -657,6 +666,7 @@ function drawPicks() {
 }
 async function openWave() {
   showView('wave');
+  refreshCatalog();
   const nav = S.navTok;
   drawPicks();
   const select = $('#stations');
@@ -777,7 +787,8 @@ async function doSearch(text) {
     try { res = await api.ym('search', text); } catch (e) { toast(errMsg(e)); }
   }
   if (my !== S.searchTok) return;
-  sr.ym = res ? res.tracks : [];
+  const releases = echoTracks.filter(t=>(t.title+' @'+t.artist).toLowerCase().includes(lc));
+  sr.ym = [...releases,...(res?.tracks||[])];
   srCtx.ym.items = sr.ym; srCtx.local.items = sr.local;
   let h = '<div id="suggest"></div>';
   if (res?.artists?.length) h += `<div class="section-title">Исполнители</div><div class="hscroll">${res.artists.slice(0, 12).map((a) => cardHTML({ img: a.cover, icon: 'user', round: true, title: a.name, attrs: `data-artist="${esc(a.id)}" data-name="${esc(a.name)}"` })).join('')}</div>`;
@@ -785,7 +796,7 @@ async function doSearch(text) {
   if (res?.playlists?.length) h += `<div class="section-title">Плейлисты</div><div class="hscroll">${res.playlists.slice(0, 12).map((p) => cardHTML({ img: p.cover, title: p.title, sub: `${p.count} треков`, attrs: `data-pl="${esc(p.uid)}:${esc(p.kind)}" data-name="${esc(p.title)}"` })).join('')}</div>`;
   if (sr.ym.length) h += `<div class="section-title">Треки</div><div class="rows" id="sr-ym">${rowsHTML(sr.ym, {})}</div>`;
   if (sr.local.length) h += `<div class="section-title">Локальные файлы</div><div class="rows" id="sr-local">${rowsHTML(sr.local, {})}</div>`;
-  if (!S.user) h += '<div class="empty">Войдите в Яндекс, чтобы искать по каталогу Яндекс Музыки.<br><button class="glass pill active" data-login>Войти через Яндекс</button></div>';
+  if (!S.user && !releases.length) h += '<div class="empty">Войдите в Яндекс, чтобы искать по каталогу Яндекс Музыки.<br><button class="glass pill active" data-login>Войти через Яндекс</button></div>';
   else if (!sr.ym.length && !sr.local.length && !res?.artists?.length && !res?.albums?.length && !res?.playlists?.length) h = '<div class="empty">Ничего не найдено</div>';
   srEl.innerHTML = h;
   suggest(sr.ym[0] || sr.local[0],my);
@@ -1111,11 +1122,21 @@ $('#ymLogin').onclick = async () => {
   if (S.user) await doLogout(); else await doLogin();
   if (S.view === 'sources') openSources();
 };
+function refreshImport() {
+  const lists=spotifyLists($('#mixInput').value);
+  const pick=$('#pickMix');
+  pick.replaceChildren(...lists.map((m,i)=>new Option(m.title+' · '+m.songs.length,i)));
+  pick.hidden=lists.length<2;
+  pick.onchange=()=>{if(lists[pick.value])$('#mixName').value=lists[pick.value].title};
+  pick.onchange();
+}
+$('#mixInput').oninput=refreshImport;
 $('#mixFile').onchange = async e => {
   const file = e.target.files[0];
   if (!file) return;
   if (file.size > 2000000) return toast('Файл больше 2 МБ');
   $('#mixInput').value = await file.text();
+  refreshImport();
   $('#mixName').value ||= file.name.replace(/\.[^.]+$/, '');
 };
 $('#cancel').onclick = () => importJob?.abort();
@@ -1130,14 +1151,14 @@ $('#importer').onsubmit = async e => {
   progress.textContent = 'Читаю плейлист…';
   try {
     const [tracks, total] = await importTracks($('#mixInput').value.trim(), api.ym,
-      (i,n) => { progress.textContent = 'Ищу треки · ' + i + ' из ' + n; }, job.signal);
+      (i,n) => { progress.textContent = 'Ищу треки · ' + i + ' из ' + n; }, job.signal,+$('#pickMix').value);
     job.signal.throwIfAborted();
     if (!tracks.length) throw new Error('Совпадений нет');
     const mix = {title, tracks};
     localStorage.setItem('echo.mixes', JSON.stringify([mix, ...mixes]));
     mixes.unshift(mix);
     progress.textContent = 'Перенесено ' + tracks.length + ' из ' + total;
-    $('#importer').reset();
+    $('#importer').reset();refreshImport();
     renderMixes();
   } catch (error) { progress.textContent = job.signal.aborted ? 'Отменено' : errMsg(error); }
   finally { importJob = null; $('#transfer').disabled = false; $('#cancel').hidden = true; }

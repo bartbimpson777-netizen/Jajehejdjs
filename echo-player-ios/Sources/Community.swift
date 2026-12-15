@@ -10,6 +10,16 @@ extension Track {
 
 enum EchoSong {
     static let base = "https://echo-music-bart.roamingchime16.chatgpt.site"
+    static func catalog() async -> [Track] {
+        let request=URLRequest(url:URL(string:base+"/catalog")!,timeoutInterval:8)
+        guard let (data,_)=try? await URLSession.shared.data(for:request),
+              let list=try? JSONSerialization.jsonObject(with:data) as? [[String:Any]] else { return [] }
+        return list.compactMap { row -> Track? in
+            guard let id=Json.str(row["id"]),audioURL(id) != nil,let artist=Json.str(row["artist"]),let title=Json.str(row["title"]) else { return nil }
+            let cover=Json.str(row["cover"]).map { base+"/media/"+$0 }
+            return Track(id:id,title:title,artist:artist,album:"Echo",cover:cover,duration:0,available:true)
+        }
+    }
     static func audioURL(_ id: String) -> URL? {
         guard id.range(of:"^echo:[a-f0-9]{64}$",options:.regularExpression) != nil else { return nil }
         return URL(string:base + "/media/" + id.dropFirst(5))

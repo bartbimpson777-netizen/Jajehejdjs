@@ -95,6 +95,14 @@ function setupIpc() {
     const target = new URL(url);
     if (['https://accounts.spotify.com/authorize','https://accounts.google.com/o/oauth2/v2/auth'].includes(target.origin+target.pathname)) return shell.openExternal(target.href);
   });
+  ipcMain.handle('youtube:info', async (_,id) => {
+    if (!/^[\w-]{11}$/.test(id)) throw Error('Неверный ID видео');
+    const url = new URL('https://www.youtube.com/oembed');
+    url.searchParams.set('url','https://www.youtube.com/watch?v='+id);
+    url.searchParams.set('format','json');
+    const response=await net.fetch(url.href,{signal:AbortSignal.timeout(8000)});
+    return response.ok ? response.json() : null;
+  });
   ipcMain.handle('deezer', async (_, id, index) => {
     if (!/^\d+$/.test(id) || !Number.isInteger(index)) throw new Error('Неверная ссылка');
     const r = await net.fetch('https://api.deezer.com/playlist/' + id + '/tracks?limit=100&index=' + index, { signal: AbortSignal.timeout(15000) });

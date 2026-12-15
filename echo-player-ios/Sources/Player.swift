@@ -60,6 +60,7 @@ final class Player: ObservableObject {
     // аккаунт и данные
     @Published var user: UserInfo?
     @Published var liked = Set<String>()
+    @Published var releases = [Track]()
     @Published var history: [Track] = []
     @Published var stations: [Station] = []
 

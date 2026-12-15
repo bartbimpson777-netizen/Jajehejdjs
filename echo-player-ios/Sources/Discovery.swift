@@ -87,7 +87,7 @@ struct Recommendations: View {
     @State private var loading = false
     private var unseen: [Track] {
         let played = Set(p.history.map(\.id))
-        let pool = picks + p.mixes.flatMap(\.tracks)
+        let pool = picks + p.releases + p.mixes.flatMap(\.tracks)
         var seen = played
         return Array(pool.filter { $0.id != p.current?.id && p.canPlay($0) && seen.insert($0.id).inserted }.prefix(12))
     }

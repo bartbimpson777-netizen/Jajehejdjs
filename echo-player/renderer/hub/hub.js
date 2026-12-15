@@ -38,19 +38,19 @@
       ${field('password','Пароль от 8 символов','password','required minlength="8" autocomplete="'+(signup?'new':'current')+'-password"')}
       <button class="hot">${signup?'Зарегистрироваться':'Войти'}</button></form>
       ${signup?btn('login','Уже есть аккаунт','bare'):btn('register','Создать аккаунт')}
-      ${btn('catalog','Релизы Echo')}${btn('settings','Настройки','bare')}`);
+      ${page==='services'?btn('import','Перенести плейлист из файла'):btn('catalog','Релизы Echo')}${btn('settings','Настройки','bare')}`);
   }
   const face=p=>`<div class="face ${esc(p.frame||'')}">${p.avatar?'<img alt="" src="'+media(p.avatar)+'">':esc((p.name||p.handle)[0].toUpperCase())}</div>`;
   function song(t){
     if(!t)return '';
     const n=songList.push(t)-1;
-    return btn('play:'+n,`▶ <span>${esc(t.title)}<small>${esc(t.artist)}</small></span>`,'entry');
+    return btn('play:'+n,`▶︎ <span>${esc(t.title)}<small>${esc(t.artist)}</small></span>`,'entry');
   }
   function card(p){
     const fx=p.effect||'none';
     return `<div class="person" style="--tint:${esc(p.color||'#ff9678')}">
      <div class="banner" ${p.banner?'style="background-image:url('+media(p.banner)+')"':''}></div>
-     <div class="fx ${esc(fx)}">${['stars','sakura'].includes(fx)?Array.from({length:26},(_,i)=>`<i style="left:${i*71%106}%;animation-delay:-${i*1.17}s;font-size:${10+i%6*2}px">${fx==='stars'?'✦':'✿'}</i>`).join(''):''}</div>
+     <div class="fx ${esc(fx)}">${['stars','sakura'].includes(fx)?Array.from({length:26},(_,i)=>`<i style="left:${i*29%101}%;animation-delay:-${i*1.17}s;font-size:${10+i%6*2}px">${fx==='stars'?'✦':'✿'}</i>`).join(''):''}</div>
      ${face(p)}<h1>${esc(p.name||p.handle)} ${p.role==='listener'?'':'<span class="badgeEcho">'+(p.role==='admin'?'Владелец':'✓ Артист')+'</span>'}</h1>
      <aside>@${esc(p.handle)}　${esc(p.status)}</aside><p>${esc(p.bio)}</p>
      ${p.favorite?'<small>Любимый трек</small>'+song(p.favorite):''}</div>`;
@@ -78,7 +78,7 @@
     el('form').oninput=e=>{if(e.target.name){draft[e.target.name]=e.target.value;preview()}};
     el('#photoPick').onchange=e=>attempt(()=>photo(e.target.files[0]));
   }
-  function preview(){if(el('#sample'))el('#sample').innerHTML=card(draft)}
+  function preview(){if(el('#sample')){songList=[];el('#sample').innerHTML=card(draft)}}
   async function photo(blob){
     if(!blob)return;
     const target=pending;
@@ -146,7 +146,7 @@
     paint('Сервисы',items.map(p=>'<h2>'+names[p.id]+'</h2>'+
       (p.connected?btn('lists:'+p.id,'Мои плейлисты','hot')+btn('disconnect:'+p.id,'Отключить','bare'):
        p.pending?'<aside>Завершите вход в браузере и вернитесь в Echo.</aside>'+btn('disconnect:'+p.id,'Отмена'):
-       p.ready?btn('connect:'+p.id,'Подключить'):'<aside>Прямой вход пока недоступен. Перенесите плейлист из файла CSV или M3U.</aside>')).join('')+
+       p.ready?btn('connect:'+p.id,'Подключить'):'<aside>Вход пока недоступен. '+(p.id==='spotify'?'Выберите JSON из архива данных Spotify.':'Выберите CSV плейлиста из Google Takeout.')+'</aside>')).join('')+
        btn('import','Перенести из файла')+'<small>Плейлисты YouTube доступны через YouTube Data API. Для переноса Echo ищет треки в Яндекс Музыке. Сессия сервиса действует до часа.</small>','profile');
     if(items.some(p=>p.pending))timer=setTimeout(()=>open('services'),4000);
   }
@@ -158,7 +158,17 @@
       if(key==='catalog'){
         const tracks=await request('/catalog');
         if(id!==epoch)return;
-        paint('Релизы Echo',tracks.map(t=>song(t)+btn('person:'+t.artist,'@'+esc(t.artist),'bare')).join('')||'<aside>Пока нет релизов. Здесь появится музыка артистов Echo.</aside>','profile');return;
+        paint('Релизы Echo',tracks.length?field('filter','Трек или артист')+'<section id="releases"></section>':'<aside>Пока нет релизов. Здесь появится музыка артистов Echo.</aside>','profile');
+        if(tracks.length){
+          const filter=el('[name=filter]');
+          filter.oninput=()=>{
+            const term=filter.value.toLowerCase().trim();
+            songList=[];
+            el('#releases').innerHTML=tracks.filter(t=>(t.title+' @'+t.artist).toLowerCase().includes(term)).map(t=>song(t)+btn('person:'+t.artist,'@'+esc(t.artist),'bare')).join('')||'<aside>Нет совпадений</aside>';
+          };
+          filter.oninput();
+        }
+        return;
       }
       if(!session){auth(false);return}
       me=await request('/me');

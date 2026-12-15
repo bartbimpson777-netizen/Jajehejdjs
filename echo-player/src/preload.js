@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld('api', {
   platform: process.platform,
   openService: name => call('service:open',name),
   echoSession: token => call('echo:session',token),
+  youtubeInfo: id => call('youtube:info',id),
   deezer: (id, index) => call('deezer', id, index),
   auth: {
     status: () => call('auth:status'),

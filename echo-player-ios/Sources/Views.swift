@@ -631,6 +631,7 @@ struct WaveView: View {
         }
         .miniPlayerInset()
         .task(id: p.user?.uid) { await p.loadStations() }
+        .task { p.releases = await EchoSong.catalog() }
     }
 }
 
@@ -664,11 +665,11 @@ struct SearchView: View {
                     }.accessibilityLabel(smart ? "Отключить похожие песни" : "Включить похожие песни")
                 }.padding(15).surface(18).padding(.horizontal)
                 if query.isEmpty { recents }
-                else if p.user == nil { LoginPrompt(text:"Войдите для поиска по Яндекс Музыке") }
+                else if p.user == nil && result.tracks.isEmpty && !busy { LoginPrompt(text:"В Echo совпадений нет. Войдите для поиска по Яндекс Музыке") }
                 else if busy { ProgressView().frame(maxHeight:.infinity) }
                 else { results }
             }.navigationTitle("Поиск").miniPlayerInset()
-                .task(id:query+"|"+String(smart)+"|"+(p.user?.uid ?? "")) { await search() }
+                .task(id:query+"|"+String(p.releases.count)+"|"+String(smart)+"|"+(p.user?.uid ?? "")) { await search() }
                 .animation(reduce || !look.motion ? nil : .easeInOut(duration:0.25),value:suggestions)
         }
     }
@@ -736,19 +737,21 @@ struct SearchView: View {
     private func search() async {
         let key = query
         suggestions = []; result = SearchResult(); failed = false; busy = false
-        guard !key.isEmpty, p.user != nil else { return }
+        guard !key.isEmpty else { return }
+        let releases = p.releases.filter { ($0.title+" @"+$0.artist).localizedCaseInsensitiveContains(key) }
+        guard p.user != nil else { result.tracks=releases; return }
         busy = true
         do {
             try await Task.sleep(nanoseconds:350_000_000)
             let data = try await p.api.search(key)
             try Task.checkCancellation()
-            result = data; busy = false
+            result = data; result.tracks.insert(contentsOf:releases,at:0); busy = false
             if smart, let first = data.tracks.first {
                 let matches = await p.api.similar(to:first)
                 try Task.checkCancellation()
                 suggestions = matches
             }
-        } catch { if !Task.isCancelled { busy = false; failed = true } }
+        } catch { if !Task.isCancelled { busy = false; result.tracks = releases; failed = true } }
     }
     @ViewBuilder private func destination(_ c: Card) -> some View {
         switch c.kind {

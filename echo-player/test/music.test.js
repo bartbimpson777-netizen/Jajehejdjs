@@ -37,3 +37,17 @@ test('skip unrelated results and respect cancellation', async () => {
   job.abort();
   await assert.rejects(run(), {name:'AbortError'});
 });
+
+test('Spotify account exports and Takeout use metadata, skip inaccessible videos',async()=>{
+  const {spotifyLists,youtubeIds}=require('../renderer/transfer');
+  const source=JSON.stringify({playlists:[{name:'One',items:[{track:{artistName:'Band',trackName:'Song'}},{episode:{}}]},{name:'Two',items:[{track:{artistName:'Singer',trackName:'New'}}]}]});
+  assert.equal(spotifyLists(source).length,2);
+  assert.deepEqual(spotifyLists('{"tracks":[{"artist":"A","track":"B"}]}')[0].songs,[['A','B']]);
+  const csv='Playlist ID,Title\nABC,Example\n\nVideo ID,Time Added\nAbc12345-67,2025\n12345678900,2025';
+  assert.equal(youtubeIds(csv).length,2);
+  const signal=new AbortController().signal;
+  const lookup=async id=>id.startsWith('A')?{author_name:'Singer - Topic',title:'New'}:null;
+  const search=async (op,q)=>({tracks:q==='Singer New'?[{title:'New',artist:'Singer'}]:[]});
+  assert.equal((await importTracks(source,search,()=>{},signal,1))[0].length,1);
+  assert.deepEqual(await importTracks(csv,search,()=>{},signal,0,lookup),[[{title:'New',artist:'Singer'}],2]);
+});
