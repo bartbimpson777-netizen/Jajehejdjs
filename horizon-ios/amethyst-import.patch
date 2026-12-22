@@ -512,3 +512,27 @@ diff --git a/crates/horizon-client-render/Cargo.toml b/crates/horizon-client-ren
  
  [target.'cfg(windows)'.dependencies]
  wgpu = { version = "30.0.1", default-features = false, features = ["dx12"] }
+diff --git a/crates/horizon-client/src/game/modding/native_entity_riding.rs b/crates/horizon-client/src/game/modding/native_entity_riding.rs
+--- a/crates/horizon-client/src/game/modding/native_entity_riding.rs
++++ b/crates/horizon-client/src/game/modding/native_entity_riding.rs
+@@ -1056,7 +1056,7 @@
+         };
+         use horizon_client::motion::PlayerMotion;
+         super::super::native_entity_refs::tests::with_game(|game| {
+-            game.player = Some(PlayerMotion::new(game.motion, Vec3::ZERO).unwrap());
++            game.player = Some(PlayerMotion::new(&game.motion, Vec3::ZERO).unwrap());
+             game.carts
+                 .push(Minecart::new(61, CartKind::Rideable, Vec3::ZERO));
+             game.carts
+diff --git a/crates/horizon-client/src/game/network/tests/lan_idle_backend.rs b/crates/horizon-client/src/game/network/tests/lan_idle_backend.rs
+--- a/crates/horizon-client/src/game/network/tests/lan_idle_backend.rs
++++ b/crates/horizon-client/src/game/network/tests/lan_idle_backend.rs
+@@ -159,7 +159,8 @@
+         entities: &states,
+         next_entity: &mut next,
+         spawn: [0.5, 64.0, 0.5],
+         spawn_angle: [0.0; 2],
++        spawn_dimension: "minecraft:overworld",
+         difficulty: 2,
+         difficulty_locked: false,
+         clock_rate: 1.0,
