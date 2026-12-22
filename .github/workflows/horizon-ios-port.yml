@@ -22,7 +22,7 @@ jobs:
     env:
       HORIZON_BASE: e3478186f8fd2ca31e7a34ec8760e7dad42eaee4
       IOS_TARGET: aarch64-apple-ios
-      RUSTUP_TOOLCHAIN: '1.95.0'
+      RUSTUP_TOOLCHAIN: '1.97.1'
       IPHONEOS_DEPLOYMENT_TARGET: '16.0'
       HORIZON_TELEMETRY_URL: 'off'
       # This is the upstream public application ID, not an account credential.
