@@ -4,7 +4,7 @@ on:
     branches: [horizon-ios-port]
     paths:
       - '.github/workflows/horizon-ios-port.yml'
-      - 'horizon-ios/**'
+      - 'horizon-ios/amethyst-import.patch'
   workflow_dispatch:
 
 permissions:
@@ -18,7 +18,7 @@ jobs:
   ipa:
     if: github.ref == 'refs/heads/horizon-ios-port'
     runs-on: macos-26
-    timeout-minutes: 90
+    timeout-minutes: 120
     env:
       HORIZON_BASE: e3478186f8fd2ca31e7a34ec8760e7dad42eaee4
       IOS_TARGET: aarch64-apple-ios
@@ -61,6 +61,33 @@ jobs:
           command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
           rustc --version
           xcodegen --version
+      - name: Test Swift archive import in the iPhone Simulator
+        timeout-minutes: 20
+        working-directory: horizon
+        run: |
+          set -euo pipefail
+          (cd packaging/ios/Preview && xcodegen generate)
+          read -r runtime devtype < <(xcrun simctl list runtimes -j | python3 -c 'import json,sys; r=[x for x in json.load(sys.stdin)["runtimes"] if x["isAvailable"] and x["platform"]=="iOS"][-1]; d=[t for t in r["supportedDeviceTypes"] if t["productFamily"]=="iPhone"][-1]; print(r["identifier"], d["identifier"])')
+          udid="$(xcrun simctl create HorizonArchiveImport "$devtype" "$runtime")"
+          trap 'xcrun simctl delete "$udid" || true' EXIT
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+          xcodebuild -project packaging/ios/Preview/LauncherPreview.xcodeproj \
+            -scheme LauncherPreview -destination "id=$udid" -parallel-testing-enabled NO \
+            -only-testing:LauncherLogicTests/LocalArchiveImportTests \
+            -resultBundlePath "$RUNNER_TEMP/ArchiveImport.xcresult" test
+      - name: Test the Rust archive validator
+        timeout-minutes: 55
+        working-directory: horizon
+        env:
+          CARGO_PROFILE_DEV_DEBUG: '0'
+          CARGO_PROFILE_TEST_DEBUG: '0'
+        run: |
+          set -euo pipefail
+          cargo test --locked -p horizon-client --lib --no-default-features \
+            java_content_import_refuses_a_game_file_zip_and_never_replaces_a_world \
+            | tee "$RUNNER_TEMP/horizon-rust-test.log"
+          grep -F 'test result: ok. 1 passed;' "$RUNNER_TEMP/horizon-rust-test.log"
       - name: Build the ARM64 device executable
         working-directory: horizon
         run: |
