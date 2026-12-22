@@ -1,0 +1,495 @@
+diff --git a/crates/horizon-client/src/game/runtime/launcher.rs b/crates/horizon-client/src/game/runtime/launcher.rs
+--- a/crates/horizon-client/src/game/runtime/launcher.rs
++++ b/crates/horizon-client/src/game/runtime/launcher.rs
+@@ -221,8 +221,18 @@
+     }
+     let command = request.line.split_whitespace().next().unwrap_or_default();
+     let resources_only = command == "import-game-files";
++    let java_content_only = command == "import-java-content";
+     let argument = request.line.trim_start()[command.len()..].trim();
+-    let (path, expected_marker) = if resources_only && argument.starts_with('{') {
++    let (path, expected_marker) = if java_content_only {
++        let path = serde_json::from_str::<Value>(argument)
++            .ok()
++            .and_then(|fields| fields["path"].as_str().map(PathBuf::from));
++        let Some(path) = path.filter(|path| path.is_absolute()) else {
++            request.answer(r#"{"error":"Choose a local world or resource pack ZIP."}"#);
++            return;
++        };
++        (path, None)
++    } else if resources_only && argument.starts_with('{') {
+         let fields = serde_json::from_str::<Value>(argument).ok();
+         let parsed = fields.as_ref().and_then(|fields| {
+             Some((
+@@ -251,6 +261,7 @@
+                 Some(marker) => {
+                     horizon_client::import::install_game_files_if_current(&path, &home, &marker)
+                 }
++                None if java_content_only => install_java_content(&path, &home).map(Some),
+                 None => install_archive(&path, &home, resources_only).map(Some),
+             };
+             let completed = installed.and_then(|installed| match installed {
+@@ -287,6 +298,19 @@
+     pack.install(home)
+ }
+ 
++/// Restrict this entry point before the engine creates or replaces anything.
++fn install_java_content(path: &std::path::Path, home: &std::path::Path) -> Result<Installed> {
++    let pack = Pack::open(path)?;
++    if pack.kind == Kind::Resources {
++        return Err(std::io::Error::new(
++            std::io::ErrorKind::InvalidData,
++            "This ZIP contains game files. Choose a Java world or resource pack instead.",
++        )
++        .into());
++    }
++    pack.install(home)
++}
++
+ fn installed_json(installed: &Installed) -> Value {
+     json!({
+         "ok": true,
+@@ -331,7 +355,7 @@
+                 }
+                 "game-files-source" => request.answer(&game_files_source().to_string()),
+                 "diagnostic-log-home" => reply_diagnostic_log_home(request),
+-                "import" | "import-game-files" => start_import(request),
++                "import" | "import-game-files" | "import-java-content" => start_import(request),
+                 // The game is up: the download screen has nothing left to show.
+                 "download-state" => request.answer(r#"{"phase":"done"}"#),
+                 "launcher-retry-loader" => request.answer(r#"{"ok":true}"#),
+@@ -654,7 +678,7 @@
+                     };
+                     request.answer(&answer.to_string());
+                 }
+-                "import" | "import-game-files" => {
++                "import" | "import-game-files" | "import-java-content" => {
+                     if import_allowed_while_loading(
+                         horizon_ios_launcher::waiting(),
+                         self.importing(),
+@@ -727,7 +751,7 @@
+ mod tests {
+     #[test]
+     fn imports_are_available_during_idle_or_recovery_but_not_during_transitions() {
+-        for command in ["import", "import-game-files"] {
++        for command in ["import", "import-game-files", "import-java-content"] {
+             assert!(!super::allowed_while_stopping(command));
+         }
+         assert!(super::allowed_while_stopping("launcher-state"));
+@@ -840,6 +864,47 @@
+                 .contains("fixture backup failure")
+         );
+         assert!(failed.get("bytes").is_none());
++    }
++
++    #[test]
++    fn java_content_import_refuses_a_game_file_zip_and_never_replaces_a_world() {
++        use super::{Kind, install_java_content};
++        let root = std::env::temp_dir().join(format!(
++            "horizon-java-content-{}-{}",
++            std::process::id(),
++            std::time::SystemTime::now()
++                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
++        ));
++        std::fs::create_dir(&root).unwrap();
++        let home = root.join("home");
++        for (folder, kind) in [
++            ("Game files", Kind::Resources), ("Copied world", Kind::World),
++            ("Textures", Kind::ResourcePack),
++        ] {
++            let input = root.join(folder);
++            std::fs::create_dir(&input).unwrap();
++            std::fs::write(input.join(kind.marker()), b"synthetic fixture").unwrap();
++            let zip = root.join(format!("{folder}.zip"));
++            horizon_client::import::pack(&input, &zip, |_, _| {}).unwrap();
++            if kind == Kind::Resources {
++                assert!(install_java_content(&zip, &home).is_err());
++                assert!(!home.exists(), "wrong kind must not mutate the game home");
++                continue;
++            }
++            let installed = install_java_content(&zip, &home).unwrap();
++            assert_eq!(installed.kind, kind);
++            assert!(installed.path.starts_with(home.join(kind.folder())));
++            if kind == Kind::World {
++                std::fs::write(installed.path.join("level.dat"), b"existing save").unwrap();
++                let duplicate = install_java_content(&zip, &home).unwrap();
++                assert_ne!(installed.path, duplicate.path);
++                assert_eq!(
++                    std::fs::read(installed.path.join("level.dat")).unwrap(),
++                    b"existing save"
++                );
++            }
++        }
++        std::fs::remove_dir_all(root).unwrap();
+     }
+ 
+     #[test]
+diff --git a/crates/horizon-official/src/lib.rs b/crates/horizon-official/src/lib.rs
+--- a/crates/horizon-official/src/lib.rs
++++ b/crates/horizon-official/src/lib.rs
+@@ -30,7 +30,12 @@
+ static SERVICES: Services = Services;
+ impl Hooks for Services {
+     fn game_files_base(&self) -> Option<&'static str> {
+-        Some(horizon_addresses::GAME_FILES)
++        // On iOS the player imports their own prepared game files.
++        if cfg!(target_os = "ios") {
++            None
++        } else {
++            Some(horizon_addresses::GAME_FILES)
++        }
+     }
+ 
+     fn name_skin_service(&self) -> Option<hooks::NameSkinService> {
+@@ -84,7 +89,11 @@
+     fn the_shipped_entry_includes_its_file_and_offline_skin_services() {
+         assert_eq!(
+             PARTS.iter().find_map(|part| part.game_files_base()),
+-            Some(horizon_addresses::GAME_FILES)
++            if cfg!(target_os = "ios") {
++                None
++            } else {
++                Some(horizon_addresses::GAME_FILES)
++            }
+         );
+         assert_eq!(
+             PARTS.iter().find_map(|part| part.name_skin_service()),
+diff --git a/packaging/ios/Launcher/Model/RealLauncherService.swift b/packaging/ios/Launcher/Model/RealLauncherService.swift
+--- a/packaging/ios/Launcher/Model/RealLauncherService.swift
++++ b/packaging/ios/Launcher/Model/RealLauncherService.swift
+@@ -1,18 +1,12 @@
+ import Foundation
+ 
+-/// The launcher's line to the real game: `GameLink` runs the engine under it, and `AssetInstaller`
+-/// puts 26.3's prepared files in place when they are missing.
++/// Connects the native launcher to the engine under it.
+ @MainActor
+ final class RealLauncherService: LauncherService {
+     @MainActor static let shared = RealLauncherService()
+ 
+     private let game = GameLink()
+-    private var installer: AssetInstaller?
+-
+-    private init() {
+-        // The launcher stands in front of the game until Play hands it back.
+-        game.gameFilesSetupBusy = { [weak self] in self?.installer != nil }
+-    }
++    private init() {}
+ 
+     /// Set by `horizon_launcher_present` (Present.swift) to the closure that dismisses the launcher.
+     var uncover: () -> Void {
+@@ -36,26 +30,15 @@
+     func fetchGame() async throws -> GameVersion {
+         await game.refresh()
+         return GameVersion(id: game.version,
+-                           downloadSize: Self.installedBytes() ?? Respring.estimatedBytes,
+-                           installed: AssetInstaller.isInstalled())
++                           downloadSize: Self.installedBytes() ?? 0,
++                           installed: game.hasGameFiles)
+     }
+ 
+     func install(_ version: GameVersion) -> AsyncThrowingStream<InstallEvent, Error> {
+-        let installer = AssetInstaller()
+-        self.installer = installer
+-        let events = installer.install()
+-        return AsyncThrowingStream { continuation in
+-            let relay = Task { @MainActor in
+-                do {
+-                    for try await event in events { continuation.yield(event) }
+-                    continuation.finish()
+-                } catch {
+-                    continuation.finish(throwing: error)
+-                }
+-                self.installer = nil
+-                await game.refresh()
+-            }
+-            continuation.onTermination = { _ in relay.cancel() }
++        AsyncThrowingStream { continuation in
++            continuation.finish(throwing: LauncherError(
++                message: "Choose Import Game Files to install your own prepared ZIP."
++            ))
+         }
+     }
+ 
+@@ -76,7 +59,7 @@
+ 
+     /// What the installed tree takes on disk, if it is installed at all.
+     private static func installedBytes() -> Int64? {
+-        guard AssetInstaller.isInstalled() else { return nil }
++        guard GameFolder.hasGameFiles else { return nil }
+         let keys: [URLResourceKey] = [.totalFileAllocatedSizeKey, .fileAllocatedSizeKey]
+         guard let files = FileManager.default.enumerator(at: GameFolder.resources,
+                                                          includingPropertiesForKeys: keys)
+diff --git a/packaging/ios/Launcher/Screens/PlayView.swift b/packaging/ios/Launcher/Screens/PlayView.swift
+--- a/packaging/ios/Launcher/Screens/PlayView.swift
++++ b/packaging/ios/Launcher/Screens/PlayView.swift
+@@ -104,6 +104,7 @@
+ private struct Hero: View {
+     @EnvironmentObject private var store: LauncherStore
+     @State private var confirmRemove = false
++    @State private var showGameFileImport = false
+     let game: GameVersion
+ 
+     private var status: String {
+@@ -112,7 +113,7 @@
+         case .decrypting: "Decrypting files…"
+         case .verifying: "Checking files…"
+         case .failed(let message): message
+-        case nil: game.installed ? "Ready to play" : "\(game.downloadSize.byteString) download"
++        case nil: game.installed ? "Ready to play" : "Prepared game files needed"
+         }
+     }
+ 
+@@ -148,6 +149,14 @@
+         .clipped()
+         .animation(.easeInOut(duration: 0.35), value: store.install)
+         .animation(.easeInOut(duration: 0.35), value: game.installed)
++        .sheet(isPresented: $showGameFileImport) {
++            NavigationStack {
++                Form {
++                    LocalArchiveSection(kind: .gameFiles) { await store.load() }
++                }
++                .navigationTitle("Game Files")
++            }
++        }
+         .confirmationDialog("Remove the game files?", isPresented: $confirmRemove, titleVisibility: .visible) {
+             Button("Remove \(game.downloadSize.byteString)", role: .destructive) { Task { await store.removeGame() } }
+         } message: {
+@@ -182,7 +191,7 @@
+                 .accessibilityLabel("Cancel download")
+ 
+             case .failed:
+-                primary("Try Again", symbol: "arrow.clockwise") { store.installGame() }
++                primary("Import Game Files", symbol: "square.and.arrow.down") { showGameFileImport = true }
+ 
+             case nil:
+                 if game.installed {
+@@ -204,7 +213,7 @@
+                     .frame(width: 56, height: 56)
+                     .accessibilityLabel("More")
+                 } else {
+-                    primary("Download", symbol: "arrow.down") { store.installGame() }
++                    primary("Import Game Files", symbol: "square.and.arrow.down") { showGameFileImport = true }
+                 }
+             }
+         }
+diff --git a/packaging/ios/Launcher/Screens/SettingsView.swift b/packaging/ios/Launcher/Screens/SettingsView.swift
+--- a/packaging/ios/Launcher/Screens/SettingsView.swift
++++ b/packaging/ios/Launcher/Screens/SettingsView.swift
+@@ -69,6 +69,8 @@
+                     Text("Add-ons are in the Files app under On My iPhone › Horizon.")
+                 }
+ 
++                LocalArchiveSection(kind: .javaContent)
++
+                 Section {
+                     SocialLink(title: "Join the Discord", detail: "discord.gg/kellyinc",
+                                icon: "discord", tint: Color(hex: 0x5865F2),
+diff --git a/packaging/ios/Launcher/LocalArchiveImport.swift b/packaging/ios/Launcher/LocalArchiveImport.swift
+new file mode 100644
+--- /dev/null
++++ b/packaging/ios/Launcher/LocalArchiveImport.swift
+@@ -0,0 +1,142 @@
++import SwiftUI
++import UniformTypeIdentifiers
++
++/// Stages only an explicitly selected ZIP and lets Rust decide what it contains.
++@MainActor
++final class LocalArchiveImport: ObservableObject {
++    enum Kind: Sendable, Equatable {
++        case gameFiles, javaContent
++        var command: String { self == .gameFiles ? "import-game-files" : "import-java-content" }
++    }
++    enum State: Equatable { case idle, copying, installing, done(String), failed(String) }
++
++    @Published private(set) var state: State = .idle
++    var busy: Bool { state == .copying || state == .installing }
++    private let send: @MainActor (String) async -> [String: Any]
++    private nonisolated static let maximumBytes: Int64 = 2 << 30
++
++    init(send: @escaping @MainActor (String) async -> [String: Any] = { await Bridge.send($0) }) {
++        self.send = send
++    }
++
++    func reportPickerError(_ error: Error) {
++        if (error as? CocoaError)?.code != .userCancelled { state = .failed(error.localizedDescription) }
++    }
++
++    @discardableResult
++    func run(_ source: URL, kind: Kind) async -> Bool {
++        guard !busy else { return false }
++        let name = source.lastPathComponent
++        guard source.isFileURL, source.pathExtension.lowercased() == "zip",
++              !name.isEmpty, !name.contains("/") else {
++            state = .failed("Choose a ZIP file.")
++            return false
++        }
++
++        let manager = FileManager.default
++        let staging = manager.temporaryDirectory
++            .appendingPathComponent("horizon-local-import-\(UUID().uuidString)", isDirectory: true)
++        state = .copying
++        var ownsStaging = false
++        defer { if ownsStaging { try? manager.removeItem(at: staging) } }
++        do {
++            try manager.createDirectory(at: staging, withIntermediateDirectories: false)
++            ownsStaging = true
++            let local = staging.appendingPathComponent(name, isDirectory: false)
++            let worker = Task.detached(priority: .utility) {
++                let scoped = source.startAccessingSecurityScopedResource()
++                defer { if scoped { source.stopAccessingSecurityScopedResource() } }
++                var source = source
++                source.removeAllCachedResourceValues()
++                let values = try source.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey, .isSymbolicLinkKey])
++                guard values.isRegularFile == true, values.isSymbolicLink != true else {
++                    throw LauncherError(message: "Choose a regular ZIP file, not a shortcut.")
++                }
++                if let size = values.fileSize, Int64(size) > Self.maximumBytes {
++                    throw CocoaError(.fileReadTooLarge)
++                }
++                try GameFilesDownload.stageArchive(from: source, to: local, maximumBytes: Self.maximumBytes)
++            }
++            try await withTaskCancellationHandler {
++                try await worker.value
++            } onCancel: { worker.cancel() }
++            try Task.checkCancellation()
++            state = .installing
++            let argument: String
++            if kind == .javaContent {
++                let data = try JSONEncoder().encode(["path": local.path])
++                argument = String(decoding: data, as: UTF8.self)
++            } else {
++                argument = local.path
++            }
++            let result = await send("\(kind.command) \(argument)")
++            if let error = result.error { throw LauncherError(message: error) }
++            guard result.acknowledged, let installed = result["kind"] as? String else {
++                throw LauncherError(message: "Horizon could not confirm the import.")
++            }
++            switch (kind, installed) {
++            case (.gameFiles, "resources"):
++                state = .done("Game files imported. You can return to Play.")
++            case (.javaContent, "world"):
++                state = .done("World imported. Find it in Singleplayer.")
++            case (.javaContent, "resource_pack"):
++                state = .done("Resource pack imported. Enable it from the in-game Resource Packs menu.")
++            default:
++                throw LauncherError(message: "Horizon could not confirm an import of the selected type.")
++            }
++            return true
++        } catch is CancellationError {
++            state = .idle
++            return false
++        } catch {
++            state = .failed((error as? CocoaError)?.code == .fileReadTooLarge
++                            ? "The ZIP exceeds Horizon’s 2 GiB limit." : error.localizedDescription)
++            return false
++        }
++    }
++}
++
++@MainActor
++struct LocalArchiveSection: View {
++    let kind: LocalArchiveImport.Kind
++    var didImport: @MainActor () async -> Void = {}
++    @StateObject private var model = LocalArchiveImport()
++    @State private var picking = false
++
++    var body: some View {
++        Section {
++            Button { picking = true } label: {
++                Label("Choose ZIP from Files", systemImage: "square.and.arrow.down")
++            }
++            .disabled(model.busy)
++            .accessibilityIdentifier(kind == .javaContent ? "amethyst-import-zip" : "local-game-files-zip")
++
++            switch model.state {
++            case .idle: EmptyView()
++            case .copying: ProgressView("Copying ZIP…")
++            case .installing: ProgressView("Installing…")
++            case let .done(message): Label(message, systemImage: "checkmark.circle")
++            case let .failed(message): Label(message, systemImage: "exclamationmark.triangle")
++            }
++        } header: {
++            Text(kind == .javaContent ? "Import from Amethyst" : "Prepared Game Files")
++        } footer: {
++            if kind == .javaContent {
++                Text("In Files, open On My iPhone › Amethyst › instances › your instance. Compress one folder inside saves, or choose a ZIP from resourcepacks. The original stays in Amethyst. Java mods and accounts are not imported.")
++            } else {
++                VStack(alignment: .leading, spacing: 8) {
++                    Text("On a computer, use the Horizon desktop launcher and your own copy of Minecraft: Java Edition to prepare the matching game files. Export them as a Horizon ZIP, transfer it to Files, then select it here. A Java JAR by itself won’t work.")
++                    Link("Horizon desktop launcher", destination: URL(string: "https://github.com/horizon-rust/horizon/releases")!)
++                }
++            }
++        }
++        .fileImporter(isPresented: $picking, allowedContentTypes: [.zip]) { result in
++            switch result {
++            case let .success(url):
++                Task { if await model.run(url, kind: kind) { await didImport() } }
++            case let .failure(error):
++                model.reportPickerError(error)
++            }
++        }
++    }
++}
+diff --git a/packaging/ios/Preview/LocalArchiveImportTests.swift b/packaging/ios/Preview/LocalArchiveImportTests.swift
+new file mode 100644
+--- /dev/null
++++ b/packaging/ios/Preview/LocalArchiveImportTests.swift
+@@ -0,0 +1,45 @@
++import XCTest
++@testable import LauncherPreview
++
++final class LocalArchiveImportTests: XCTestCase {
++    @MainActor
++    func testJavaWorldReachesTypedBridgeWithoutMovingTheOriginal() async throws {
++        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
++        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
++        defer { try? FileManager.default.removeItem(at: directory) }
++        let original = directory.appendingPathComponent("Мой мир.zip")
++        let fixture = Data("synthetic fixture".utf8)
++        try fixture.write(to: original)
++        var copied: URL?
++        let model = LocalArchiveImport { command in
++            let verb = "import-java-content "
++            XCTAssertTrue(command.hasPrefix(verb))
++            let payload = Data(command.dropFirst(verb.count).utf8)
++            let fields = try? JSONDecoder().decode([String: String].self, from: payload)
++            guard let path = fields?["path"] else { return ["error": "missing path"] }
++            let url = URL(fileURLWithPath: path)
++            copied = url
++            XCTAssertEqual(url.lastPathComponent, original.lastPathComponent)
++            XCTAssertNotEqual(url, original)
++            XCTAssertEqual(try? Data(contentsOf: url), fixture)
++            return ["ok": true, "kind": "world"]
++        }
++        let ok = await model.run(original, kind: .javaContent)
++        XCTAssertTrue(ok)
++        XCTAssertEqual(model.state, .done("World imported. Find it in Singleplayer."))
++        XCTAssertEqual(try Data(contentsOf: original), fixture)
++        let staged = try XCTUnwrap(copied)
++        XCTAssertFalse(FileManager.default.fileExists(atPath: staged.path))
++    }
++
++    @MainActor
++    func testNonZipNeverReachesBridge() async {
++        let model = LocalArchiveImport { _ in
++            XCTFail("No bridge call for a non-ZIP URL")
++            return [:]
++        }
++        let ok = await model.run(URL(fileURLWithPath: "/some/mod.jar"), kind: .javaContent)
++        XCTAssertFalse(ok)
++        XCTAssertEqual(model.state, .failed("Choose a ZIP file."))
++    }
++}
+diff --git a/packaging/ios/Preview/project.yml b/packaging/ios/Preview/project.yml
+--- a/packaging/ios/Preview/project.yml
++++ b/packaging/ios/Preview/project.yml
+@@ -64,6 +64,7 @@
+       - path: FormattingTests.swift
+       - path: AccountTests.swift
+       - path: AssetDecryptionTests.swift
++      - path: LocalArchiveImportTests.swift
+     dependencies:
+       - target: LauncherPreview
+     settings:
