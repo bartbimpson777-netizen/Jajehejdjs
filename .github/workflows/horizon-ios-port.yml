@@ -1,0 +1,161 @@
+name: Horizon Amethyst iOS
+on:
+  push:
+    branches: [horizon-ios-port]
+    paths:
+      - '.github/workflows/horizon-ios-port.yml'
+      - 'horizon-ios/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: horizon-amethyst-ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    if: github.ref == 'refs/heads/horizon-ios-port'
+    runs-on: macos-26
+    timeout-minutes: 90
+    env:
+      HORIZON_BASE: e3478186f8fd2ca31e7a34ec8760e7dad42eaee4
+      IOS_TARGET: aarch64-apple-ios
+      RUSTUP_TOOLCHAIN: '1.95.0'
+      IPHONEOS_DEPLOYMENT_TARGET: '16.0'
+      HORIZON_TELEMETRY_URL: 'off'
+      # This is the upstream public application ID, not an account credential.
+      HORIZON_MSA_CLIENT_ID: '331e08f8-172d-43b9-835a-3108c2fcdbf3'
+      CARGO_PROFILE_RELEASE_CODEGEN_UNITS: '16'
+      CARGO_PROFILE_RELEASE_LTO: 'false'
+      CARGO_PROFILE_RELEASE_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+      CARGO_NET_RETRY: '5'
+    steps:
+      - name: Check out the integration patch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check out the pinned Horizon iOS source
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: Kelly-Inc/horizon-ios
+          ref: ${{ env.HORIZON_BASE }}
+          path: horizon
+          persist-credentials: false
+      - name: Verify the base and apply the Amethyst import patch
+        run: |
+          set -euo pipefail
+          test "$(git -C horizon rev-parse HEAD)" = "$HORIZON_BASE"
+          patch="$GITHUB_WORKSPACE/horizon-ios/amethyst-import.patch"
+          git -C horizon apply --check "$patch"
+          git -C horizon apply "$patch"
+          git -C horizon diff --check
+      - name: Check and install toolchains
+        working-directory: horizon
+        run: |
+          set -euo pipefail
+          bash tools/ci/ios-toolchain.sh
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$IOS_TARGET"
+          command -v xcodegen >/dev/null || HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install xcodegen
+          rustc --version
+          xcodegen --version
+      - name: Build the ARM64 device executable
+        working-directory: horizon
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --target "$IOS_TARGET" -p horizon-official --no-default-features --features audio,horizon-extras
+      - name: Bundle the unsigned IPA with the native launcher
+        working-directory: horizon
+        run: |
+          set -euo pipefail
+          (cd packaging/ios && xcodegen generate)
+          HORIZON_GAME_PREBUILT=1 xcodebuild -project packaging/ios/HorizonIOS.xcodeproj \
+            -target HorizonGame -configuration Release -sdk iphoneos -arch arm64 \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGN_IDENTITY= CODE_SIGNING_REQUIRED=NO \
+            DEBUG_INFORMATION_FORMAT=dwarf \
+            CONFIGURATION_BUILD_DIR="$PWD/build-ios" \
+            build > "$RUNNER_TEMP/horizon-xcode-build.log" 2>&1 || {
+              tail -100 "$RUNNER_TEMP/horizon-xcode-build.log"
+              exit 1
+            }
+          python3 tools/ci/ios_release.py --stamp-app build-ios/HorizonGame.app \
+            --run-number "$GITHUB_RUN_NUMBER" --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --expect-commit "$HORIZON_BASE" --client-id "$HORIZON_MSA_CLIENT_ID"
+          stage="$(mktemp -d "$RUNNER_TEMP/horizon-ipa.XXXXXXXX")"
+          mkdir -p "$stage/Payload" "$GITHUB_WORKSPACE/release"
+          cp -a build-ios/HorizonGame.app "$stage/Payload/"
+          (cd "$stage" && zip -qry "$GITHUB_WORKSPACE/release/Horizon-Amethyst-unsigned.ipa" Payload)
+      - name: Audit the ARM64 bundle and record build provenance
+        working-directory: horizon
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/release"
+          python3 tools/ci/ios_release.py "$out/Horizon-Amethyst-unsigned.ipa" \
+            --expect-commit "$HORIZON_BASE" --run-number "$GITHUB_RUN_NUMBER" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" --require-launcher \
+            --client-id "$HORIZON_MSA_CLIENT_ID" --minimum-ios "$IPHONEOS_DEPLOYMENT_TARGET"
+          (cd "$out" && shasum -a 256 Horizon-Amethyst-unsigned.ipa > Horizon-Amethyst-unsigned.ipa.sha256)
+          {
+            printf 'Integration commit: %s\nUpstream commit: %s\n' "$GITHUB_SHA" "$HORIZON_BASE"
+            printf 'Workflow run: https://github.com/%s/actions/runs/%s\n' "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+            shasum -a 256 "$GITHUB_WORKSPACE/horizon-ios/amethyst-import.patch"
+            rustc --version
+            xcodebuild -version
+            xcodegen --version
+            printf 'Target: %s (deployment iOS %s)\nUnsigned build; no Mojang game files.\n' "$IOS_TARGET" "$IPHONEOS_DEPLOYMENT_TARGET"
+          } > "$out/BUILD-INFO.txt"
+      - name: Package source and license notices
+        working-directory: horizon
+        run: |
+          set -euo pipefail
+          out="$GITHUB_WORKSPACE/release"
+          mkdir -p "$out/notices" "$GITHUB_WORKSPACE/source-release"
+          src="$GITHUB_WORKSPACE/source-release"
+          cp LICENSE "$out/notices/LGPL-3.0.txt"
+          cp THIRD_PARTY_NOTICES.md "$out/notices/"
+          # A pinned, verified copy of FSF's unmodified GPLv3 license text.
+          curl --fail --silent --show-error --location --retry 2 --max-time 60 \
+            https://raw.githubusercontent.com/AngelAuraMC/Amethyst-iOS/f98c4133c72d39e06ceac42b57cc4477c52105fc/LICENSE \
+            -o "$out/notices/GPL-3.0.txt"
+          test "$(git hash-object "$out/notices/GPL-3.0.txt")" = c86fee51c046c9e8890c5ce6d64d24b66e7e521e
+          {
+            printf 'Modified Horizon iOS; LGPL-3.0-or-later per upstream manifest. See accompanying LGPL/GPL texts and third-party notices.\n\n'
+            printf 'Exact base: https://github.com/Kelly-Inc/horizon-ios/tree/%s\n' "$HORIZON_BASE"
+            printf 'Exact integration source: https://github.com/%s/tree/%s/horizon-ios\n' "$GITHUB_REPOSITORY" "$GITHUB_SHA"
+            printf 'The horizon-amethyst-ios-source artifact in this run contains the base source, patch, and workflow.\n'
+            printf 'Amethyst is a compatibility reference for save and pack import. No Amethyst source or JVM is included.\n'
+            printf 'Installation requires signing this unsigned iOS-device app with your compatible setup. Use your own licensed Minecraft: Java Edition game resources.\n'
+          } > "$out/notices/SOURCE.txt"
+          git archive --format=tar.gz --prefix=horizon/ --output="$src/Horizon-base-source.tar.gz" "$HORIZON_BASE"
+          cp "$GITHUB_WORKSPACE/horizon-ios/amethyst-import.patch" "$src/"
+          cp "$GITHUB_WORKSPACE/.github/workflows/horizon-ios-port.yml" "$src/"
+          cp "$out/BUILD-INFO.txt" "$src/"
+          cp -R "$out/notices" "$src/"
+      - name: Upload the unsigned device build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: horizon-amethyst-ios-unsigned
+          path: |
+            release/Horizon-Amethyst-unsigned.ipa
+            release/Horizon-Amethyst-unsigned.ipa.sha256
+            release/BUILD-INFO.txt
+            release/notices/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload corresponding source
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: horizon-amethyst-ios-source
+          path: source-release/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Preserve the Xcode failure log
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: horizon-amethyst-ios-xcode-log
+          path: ${{ runner.temp }}/horizon-xcode-build.log
+          if-no-files-found: ignore
+          retention-days: 7
