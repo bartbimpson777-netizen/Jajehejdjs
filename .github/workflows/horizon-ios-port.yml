@@ -17,7 +17,7 @@ concurrency:
 jobs:
   ipa:
     if: github.ref == 'refs/heads/horizon-ios-port'
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 120
     env:
       HORIZON_BASE: e3478186f8fd2ca31e7a34ec8760e7dad42eaee4
