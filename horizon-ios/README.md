@@ -4,7 +4,7 @@
 
 ## Как играть
 
-1. Скачай артефакт **horizon-ios-unsigned** в [GitHub Actions](https://github.com/bartbimpson777-netizen/Jajehejdjs/actions), если сборка завершилась успешно. `.ipa` внутри **не подписан**: перед установкой подпиши его известным тебе способом, например AltStore или SideStore. Минимум iOS / iPadOS 16; сборка новая и запуск на физическом устройстве ещё не подтверждён.
+1. Скачай артефакт **horizon-amethyst-ios-unsigned** в [GitHub Actions](https://github.com/bartbimpson777-netizen/Jajehejdjs/actions), если сборка завершилась успешно. `.ipa` внутри **не подписан**: перед установкой подпиши его известным тебе способом, например AltStore или SideStore. Минимум iOS / iPadOS 16; сборка новая и запуск на физическом устройстве ещё не подтверждён.
 2. На компьютере открой [Horizon Desktop](https://github.com/horizon-rust/horizon/releases) и подготовь файлы своей копии Minecraft: Java Edition **26.3**. Нужна папка подготовленных файлов с `horizon-resources.json`. Из каталога установки Horizon выгрузи её в ZIP командой `horizon-client --pack-resources <prepared-folder> --out Horizon-26.3.zip`. Передай ZIP на iPhone через «Файлы». Обычный Minecraft JAR или ZIP мира не заменяет подготовленные файлы.
 3. Открой приложение, нажми **Import Game Files**, выбери ZIP, дождись окончания импорта и нажми **Play**. В IPA нет игровых файлов. Сборка не выбирает сторонний сервер для их автоматической загрузки.
 
