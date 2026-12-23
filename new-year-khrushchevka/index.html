@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#191511">
+<meta name="description" content="Зимний вечер в хрущёвке. Снег за окном, огни на ёлке и обратный отсчёт до Нового года.">
+<title>До Нового года · Хрущёвка</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<main class="room-page">
+  <header class="masthead">
+    <div class="identity">
+      <p class="eyebrow"><span class="dot"></span> Новогодний вечер</p>
+      <h1>Новый год<br class="mobile-break"> в хрущёвке</h1>
+    </div>
+    <div class="countdown-wrap">
+      <p class="countdown-label" id="counter-label">До Нового 2027 года</p>
+      <div class="countdown" id="countdown" role="timer" aria-label="Обратный отсчёт до Нового года">
+        <div><span id="days">--</span><small>дн.</small></div>
+        <span class="separator" aria-hidden="true">:</span>
+        <div><span id="hours">--</span><small>час.</small></div>
+        <span class="separator" aria-hidden="true">:</span>
+        <div><span id="minutes">--</span><small>мин.</small></div>
+        <span class="separator" aria-hidden="true">:</span>
+        <div><span id="seconds">--</span><small>сек.</small></div>
+      </div>
+      <p class="new-year-message" id="new-year-message" hidden>С Новым 2027 годом!</p>
+      <p class="timezone">По московскому времени</p>
+    </div>
+  </header>
+  <section class="view-shell" aria-label="Анимированная новогодняя сцена">
+    <div id="view" class="view">
+      <img class="scene" id="scene" src="assets/room.webp" alt="Тёплая новогодняя комната в хрущёвке: советская стенка с телевизором, накрытый стол, пышная ёлка и заснеженная многоэтажка за окном." width="1600" height="1000" fetchpriority="high">
+      <canvas class="weather" id="weather" aria-hidden="true"></canvas>
+      <div class="film-label" aria-hidden="true"><span></span> Зимний вечер</div>
+      <div class="immersive-tools">
+        <button id="leave-fullscreen" class="button" type="button" aria-label="Выйти из полноэкранного режима">Закрыть</button>
+      </div>
+    </div>
+    <div class="toolbar">
+      <p class="scene-note">Снег за окном · огни на ёлке · новости по телевизору</p>
+      <div class="controls">
+        <button id="motion" class="button" type="button" aria-pressed="false" aria-label="Поставить анимацию на паузу"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 5v14M15 5v14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span>Пауза</span></button>
+        <button id="fullscreen" class="button" type="button"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Весь экран</span></button>
+      </div>
+    </div>
+  </section>
+  <footer class="credits">3D-сцена, сделанная в Blender. Фото в телевизоре: <a href="https://www.flickr.com/photos/27514850@N04/17118673282" target="_blank" rel="noopener noreferrer">Alexander Baranov</a>, <a href="https://creativecommons.org/licenses/by/2.0/" target="_blank" rel="noopener noreferrer">CC BY 2.0</a> (кадрировано, добавлена телевизионная графика).</footer>
+</main>
+<noscript><p class="noscript">Для обратного отсчёта и анимации включи JavaScript.</p></noscript>
+</body>
+</html>
